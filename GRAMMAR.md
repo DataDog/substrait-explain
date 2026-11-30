@@ -216,7 +216,7 @@ Enum fields in arguments are represented as &-prefixed variants (e.g., `&AscNull
 
 #### Examples
 
-- `&AscNullsFirst`, `&AscNullsLast`, `&DescNullsFirst`, `&DescNullsLast` - sort directions
+- `&AscNullsFirst`, `&AscNullsLast`, `&DescNullsFirst`, `&DescNullsLast`, `&Clustered` - sort directions
 
 ### Scalar values
 
@@ -1098,7 +1098,7 @@ Sort[($0, &AscNullsFirst), (lower($1):string, &DescNullsLast) => $0, $1]
 sort_relation := "Sort" "[" sort_fields "=>" reference_list "]"
 sort_fields := sort_field ("," sort_field)*
 sort_field := "(" expression "," sort_direction ")"
-sort_direction := "&AscNullsFirst" / "&AscNullsLast" / "&DescNullsFirst" / "&DescNullsLast"
+sort_direction := "&AscNullsFirst" / "&AscNullsLast" / "&DescNullsFirst" / "&DescNullsLast" / "&Clustered"
 ```
 
 #### Components
