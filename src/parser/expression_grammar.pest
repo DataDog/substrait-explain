@@ -165,6 +165,22 @@ function_call = {
     function_reference ~ sp ~ argument_list ~ ":" ~ sp ~ type
 }
 
+// Parse the shared call once, then optionally attach window metadata. Separate
+// scalar/window alternatives would repeatedly parse nested function arguments.
+function_expression = { function_call ~ (sp ~ window_clause)? }
+window_clause = { "over" ~ sp ~ "(" ~ sp ~ (window_attribute ~ (sp ~ "," ~ sp ~ window_attribute)*)? ~ sp ~ ")" }
+window_attribute = { window_partitions | window_sorts | window_phase | window_invocation | window_bounds_type | window_lower_bound | window_upper_bound }
+window_partitions = { "partitions=" ~ sp ~ "(" ~ sp ~ (expression ~ (sp ~ "," ~ sp ~ expression)*)? ~ sp ~ ")" }
+window_sorts = { "sorts=" ~ sp ~ "(" ~ sp ~ (sort_field ~ (sp ~ "," ~ sp ~ sort_field)*)? ~ sp ~ ")" }
+window_phase = { "phase=" ~ sp ~ enum_value }
+window_invocation = { "invocation=" ~ sp ~ enum_value }
+window_bounds_type = { "bounds_type=" ~ sp ~ enum_value }
+window_lower_bound = { "lower_bound=" ~ sp ~ window_bound }
+window_upper_bound = { "upper_bound=" ~ sp ~ window_bound }
+window_bound = { enum_value | window_preceding | window_following }
+window_preceding = { "preceding(" ~ sp ~ integer ~ sp ~ ")" }
+window_following = { "following(" ~ sp ~ integer ~ sp ~ ")" }
+
 if_clause = {
     expression ~ sp ~ "->" ~ sp ~ expression
 }
@@ -190,7 +206,7 @@ cast_expression = { "(" ~ sp ~ expression ~ sp ~ ")" ~ sp ~ "::" ~ sp ~ cast_fai
 // Top-level Expression Rule
 // Order matters for PEGs: Since an identifier can be a function call, we put that first.
 // cast_expression must come before expression_literal/function_call since it starts with "("
-expression = { if_then | cast_expression | function_call | reference | expression_literal }
+expression = { if_then | cast_expression | function_expression | reference | expression_literal }
 
 // == Extensions ==
 // These rules are for parsing extension declarations, by line.

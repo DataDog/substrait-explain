@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter};
 use std::mem::size_of;
 use std::str::FromStr;
@@ -5,6 +6,7 @@ use std::str::FromStr;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime};
 use pest::Parser as PestParser;
 use pest::iterators::Pair;
+use substrait::proto::aggregate_function::AggregationInvocation;
 use substrait::proto::aggregate_rel::Measure;
 use substrait::proto::expression::field_reference::{ReferenceType, RootReference, RootType};
 use substrait::proto::expression::if_then::IfClause;
@@ -13,13 +15,16 @@ use substrait::proto::expression::literal::{
     IntervalDayToSecond, LiteralType, PrecisionTime as LitPrecisionTime,
     PrecisionTimestamp as LitPrecisionTimestamp,
 };
+use substrait::proto::expression::window_function::{Bound, BoundsType, bound};
 use substrait::proto::expression::{
-    Cast, FieldReference, IfThen, Literal, ReferenceSegment, RexType, ScalarFunction, cast,
-    reference_segment,
+    Cast, FieldReference, IfThen, Literal, ReferenceSegment, RexType, ScalarFunction,
+    WindowFunction, cast, reference_segment,
 };
 use substrait::proto::function_argument::ArgType;
 use substrait::proto::r#type::{Fp64, I64, Kind, Nullability};
-use substrait::proto::{AggregateFunction, Expression, FunctionArgument, Type};
+use substrait::proto::{
+    AggregateFunction, AggregationPhase, Expression, FunctionArgument, SortField, Type,
+};
 
 use super::types::get_and_validate_anchor;
 use super::{
@@ -859,6 +864,162 @@ impl ScopedParsePair for ScalarFunction {
     }
 }
 
+/// A scalar call, or a window call when an `over` clause is present.
+struct FunctionExpression(RexType);
+
+impl ScopedParsePair for FunctionExpression {
+    fn rule() -> Rule {
+        Rule::function_expression
+    }
+
+    fn message() -> &'static str {
+        "FunctionExpression"
+    }
+
+    fn parse_pair(
+        extensions: &SimpleExtensions,
+        pair: Pair<Rule>,
+    ) -> Result<Self, MessageParseError> {
+        assert_eq!(pair.as_rule(), Self::rule());
+        let mut pairs = pair.into_inner();
+        let scalar = ScalarFunction::parse_pair(extensions, pairs.next().unwrap())?;
+        let Some(clause) = pairs.next() else {
+            return Ok(Self(RexType::ScalarFunction(scalar)));
+        };
+        assert_eq!(clause.as_rule(), Rule::window_clause);
+        assert!(pairs.next().is_none());
+        let mut window = WindowFunction {
+            function_reference: scalar.function_reference,
+            arguments: scalar.arguments,
+            options: scalar.options,
+            output_type: scalar.output_type,
+            ..Default::default()
+        };
+        let mut seen = HashSet::new();
+        for attribute in clause.into_inner() {
+            let attribute = unwrap_single_pair(attribute);
+            let rule = attribute.as_rule();
+            if !seen.insert(rule) {
+                return Err(MessageParseError::invalid(
+                    Self::message(),
+                    attribute.as_span(),
+                    "Duplicate window attribute",
+                ));
+            }
+            match rule {
+                Rule::window_partitions => {
+                    window.partitions = attribute
+                        .into_inner()
+                        .map(|p| Expression::parse_pair(extensions, p))
+                        .collect::<Result<_, _>>()?;
+                }
+                Rule::window_sorts => {
+                    window.sorts = attribute
+                        .into_inner()
+                        .map(|p| SortField::parse_pair(extensions, p))
+                        .collect::<Result<_, _>>()?;
+                }
+                Rule::window_lower_bound => {
+                    window.lower_bound = Some(Bound::parse_pair(
+                        extensions,
+                        unwrap_single_pair(attribute),
+                    )?);
+                }
+                Rule::window_upper_bound => {
+                    window.upper_bound = Some(Bound::parse_pair(
+                        extensions,
+                        unwrap_single_pair(attribute),
+                    )?);
+                }
+                Rule::window_phase | Rule::window_invocation | Rule::window_bounds_type => {
+                    let value = unwrap_single_pair(attribute);
+                    let raw = match (rule, value.as_str()) {
+                        (_, "&Unspecified") => 0,
+                        (Rule::window_phase, "&InitialToIntermediate") => {
+                            AggregationPhase::InitialToIntermediate as i32
+                        }
+                        (Rule::window_phase, "&IntermediateToIntermediate") => {
+                            AggregationPhase::IntermediateToIntermediate as i32
+                        }
+                        (Rule::window_phase, "&InitialToResult") => {
+                            AggregationPhase::InitialToResult as i32
+                        }
+                        (Rule::window_phase, "&IntermediateToResult") => {
+                            AggregationPhase::IntermediateToResult as i32
+                        }
+                        (Rule::window_invocation, "&All") => AggregationInvocation::All as i32,
+                        (Rule::window_invocation, "&Distinct") => {
+                            AggregationInvocation::Distinct as i32
+                        }
+                        (Rule::window_bounds_type, "&Rows") => BoundsType::Rows as i32,
+                        (Rule::window_bounds_type, "&Range") => BoundsType::Range as i32,
+                        _ => {
+                            return Err(MessageParseError::invalid(
+                                Self::message(),
+                                value.as_span(),
+                                format!("Unknown value {} for {rule:?}", value.as_str()),
+                            ));
+                        }
+                    };
+                    match rule {
+                        Rule::window_phase => window.phase = raw,
+                        Rule::window_invocation => window.invocation = raw,
+                        Rule::window_bounds_type => window.bounds_type = raw,
+                        _ => unreachable!(),
+                    }
+                }
+                _ => unreachable!("Grammar guarantees a window attribute"),
+            }
+        }
+        Ok(Self(RexType::WindowFunction(window)))
+    }
+}
+
+impl ScopedParsePair for Bound {
+    fn rule() -> Rule {
+        Rule::window_bound
+    }
+
+    fn message() -> &'static str {
+        "WindowFunction.Bound"
+    }
+
+    fn parse_pair(
+        _extensions: &SimpleExtensions,
+        pair: Pair<Rule>,
+    ) -> Result<Self, MessageParseError> {
+        assert_eq!(pair.as_rule(), Self::rule());
+        let inner = unwrap_single_pair(pair);
+        let kind = match inner.as_rule() {
+            Rule::enum_value => match inner.as_str() {
+                "&Unbounded" => bound::Kind::Unbounded(bound::Unbounded {}),
+                "&CurrentRow" => bound::Kind::CurrentRow(bound::CurrentRow {}),
+                _ => {
+                    return Err(MessageParseError::invalid(
+                        Self::message(),
+                        inner.as_span(),
+                        "Expected &Unbounded or &CurrentRow",
+                    ));
+                }
+            },
+            Rule::window_preceding | Rule::window_following => {
+                let preceding = inner.as_rule() == Rule::window_preceding;
+                let offset = unwrap_single_pair(inner);
+                let offset = offset.as_str().parse::<i64>().map_err(|e| {
+                    MessageParseError::invalid(Self::message(), offset.as_span(), e)
+                })?;
+                if preceding {
+                    bound::Kind::Preceding(bound::Preceding { offset })
+                } else {
+                    bound::Kind::Following(bound::Following { offset })
+                }
+            }
+            _ => unreachable!("Grammar guarantees a window bound"),
+        };
+        Ok(Bound { kind: Some(kind) })
+    }
+}
+
 impl ScopedParsePair for Cast {
     fn rule() -> Rule {
         Rule::cast_expression
@@ -922,10 +1083,8 @@ impl ScopedParsePair for Expression {
             Rule::expression_literal => Ok(Expression {
                 rex_type: Some(RexType::Literal(Literal::parse_pair(extensions, inner)?)),
             }),
-            Rule::function_call => Ok(Expression {
-                rex_type: Some(RexType::ScalarFunction(ScalarFunction::parse_pair(
-                    extensions, inner,
-                )?)),
+            Rule::function_expression => Ok(Expression {
+                rex_type: Some(FunctionExpression::parse_pair(extensions, inner)?.0),
             }),
             Rule::reference => Ok(Expression {
                 rex_type: Some(RexType::Selection(Box::new(FieldReference::parse_pair(
@@ -942,10 +1101,7 @@ impl ScopedParsePair for Expression {
                     extensions, inner,
                 )?))),
             }),
-            _ => unreachable!(
-                "Grammar guarantees expression can only be expression_literal, function_call, reference, if_then, or cast_expression, got: {:?}",
-                inner.as_rule()
-            ),
+            _ => unreachable!("Unexpected expression rule: {:?}", inner.as_rule()),
         }
     }
 }

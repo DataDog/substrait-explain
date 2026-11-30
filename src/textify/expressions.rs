@@ -2,21 +2,26 @@ use std::fmt;
 
 use chrono::{DateTime, NaiveDate, NaiveTime};
 use expr::RexType;
+use substrait::proto::aggregate_function::AggregationInvocation;
 use substrait::proto::expression::field_reference::{ReferenceType, RootReference, RootType};
 use substrait::proto::expression::literal::interval_day_to_second::PrecisionMode;
 use substrait::proto::expression::literal::{IntervalDayToSecond, LiteralType};
+use substrait::proto::expression::window_function::{Bound, BoundsType, bound};
 use substrait::proto::expression::{
-    Cast, FieldReference, IfThen, ReferenceSegment, ScalarFunction, cast, reference_segment,
+    Cast, FieldReference, IfThen, ReferenceSegment, ScalarFunction, WindowFunction, cast,
+    reference_segment,
 };
 use substrait::proto::function_argument::ArgType;
 use substrait::proto::{
-    AggregateFunction, Expression, FunctionArgument, FunctionOption, expression as expr,
+    AggregateFunction, AggregationPhase, Expression, FunctionArgument, FunctionOption,
+    expression as expr,
 };
 
 use super::{PlanError, Scope, Textify, Visibility};
 use crate::extensions::simple::ExtensionKind;
 use crate::precision::SupportedPrecision;
 use crate::textify::types::{Name, NamedAnchor, OutputType, escaped};
+use crate::textify::values::{Value, decode_enum_field};
 
 // …(…) for function call
 // […] for variant
@@ -665,6 +670,16 @@ impl<'a> From<&'a AggregateFunction> for FunctionInvocation<'a> {
     }
 }
 
+impl<'a> From<&'a WindowFunction> for FunctionInvocation<'a> {
+    fn from(f: &'a WindowFunction) -> Self {
+        FunctionInvocation {
+            function_reference: f.function_reference,
+            arguments: &f.arguments,
+            options: &f.options,
+        }
+    }
+}
+
 impl Textify for FunctionInvocation<'_> {
     fn name() -> &'static str {
         "FunctionInvocation"
@@ -700,6 +715,91 @@ impl Textify for ScalarFunction {
         let output_type = ctx.display(&output_type);
 
         write!(w, "{invocation}{output_type}")
+    }
+}
+
+impl Textify for WindowFunction {
+    fn name() -> &'static str {
+        "WindowFunction"
+    }
+
+    fn textify<S: Scope, W: fmt::Write>(&self, ctx: &S, w: &mut W) -> fmt::Result {
+        write!(
+            w,
+            "{}{} over (",
+            ctx.display(&FunctionInvocation::from(self)),
+            ctx.display(&OutputType(self.output_type.as_ref()))
+        )?;
+        let mut separator = "";
+        if !self.partitions.is_empty() {
+            write!(w, "partitions=({})", ctx.separated(&self.partitions, ", "))?;
+            separator = ", ";
+        }
+        if !self.sorts.is_empty() {
+            let sorts: Vec<_> = self.sorts.iter().map(Value::from).collect();
+            write!(w, "{separator}sorts=({})", ctx.separated(&sorts, ", "))?;
+            separator = ", ";
+        }
+        for (field, raw, value) in [
+            (
+                "phase",
+                self.phase,
+                decode_enum_field::<AggregationPhase>(self.phase, Self::name(), "phase"),
+            ),
+            (
+                "invocation",
+                self.invocation,
+                decode_enum_field::<AggregationInvocation>(
+                    self.invocation,
+                    Self::name(),
+                    "invocation",
+                ),
+            ),
+            (
+                "bounds_type",
+                self.bounds_type,
+                decode_enum_field::<BoundsType>(self.bounds_type, Self::name(), "bounds_type"),
+            ),
+        ] {
+            if raw != 0 {
+                write!(w, "{separator}{field}={}", ctx.display(&value))?;
+                separator = ", ";
+            }
+        }
+        for (field, bound) in [
+            ("lower_bound", &self.lower_bound),
+            ("upper_bound", &self.upper_bound),
+        ] {
+            if let Some(bound) = bound {
+                write!(w, "{separator}{field}={}", ctx.display(bound))?;
+                separator = ", ";
+            }
+        }
+        write!(w, ")")
+    }
+}
+
+impl Textify for Bound {
+    fn name() -> &'static str {
+        "WindowFunction.Bound"
+    }
+
+    fn textify<S: Scope, W: fmt::Write>(&self, ctx: &S, w: &mut W) -> fmt::Result {
+        match self.kind.as_ref() {
+            Some(bound::Kind::Unbounded(_)) => write!(w, "&Unbounded"),
+            Some(bound::Kind::CurrentRow(_)) => write!(w, "&CurrentRow"),
+            Some(bound::Kind::Preceding(p)) => write!(w, "preceding({})", p.offset),
+            Some(bound::Kind::Following(f)) => write!(w, "following({})", f.offset),
+            None => write!(
+                w,
+                "{}",
+                ctx.failure(PlanError::invalid(
+                    Self::name(),
+                    Some("kind"),
+                    "Window bound kind must be set",
+                ))
+            ),
+        }
     }
 }
 
@@ -804,15 +904,7 @@ impl Textify for RexType {
             RexType::Literal(literal) => literal.textify(ctx, w),
             RexType::Selection(f) => f.textify(ctx, w),
             RexType::ScalarFunction(s) => s.textify(ctx, w),
-            RexType::WindowFunction(_f) => write!(
-                w,
-                "{}",
-                ctx.failure(PlanError::unimplemented(
-                    "RexType",
-                    Some("WindowFunction"),
-                    "WindowFunction textification not implemented",
-                ))
-            ),
+            RexType::WindowFunction(f) => f.textify(ctx, w),
             RexType::IfThen(i) => i.textify(ctx, w),
             RexType::SwitchExpression(_s) => write!(
                 w,
@@ -929,13 +1021,15 @@ impl Textify for AggregateFunction {
 
 #[cfg(test)]
 mod tests {
-    use substrait::proto::Type;
     use substrait::proto::expression::{cast, field_reference, if_then};
+    use substrait::proto::sort_field::{SortDirection, SortKind};
     use substrait::proto::r#type::{Boolean, I16, I32, I64, Kind, Nullability, UserDefined};
+    use substrait::proto::{SortField, Type};
 
     use super::*;
     use crate::extensions::simple::{ExtensionKind, MissingReference};
-    use crate::fixtures::TestContext;
+    use crate::fixtures::{TestContext, parse_type};
+    use crate::parser::common::test_support::ScopedParse;
     use crate::textify::foundation::{FormatError, FormatErrorType};
 
     fn literal_bool(value: bool) -> Expression {
@@ -946,6 +1040,100 @@ mod tests {
                 literal_type: Some(expr::literal::LiteralType::Boolean(value)),
             })),
         }
+    }
+
+    fn window_context() -> TestContext {
+        TestContext::new()
+            .with_urn(3, "extension:io.substrait:functions_aggregate_generic")
+            .with_function(3, 7, "count:")
+    }
+
+    fn count_window() -> WindowFunction {
+        WindowFunction {
+            function_reference: 7,
+            output_type: Some(parse_type("i64")),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn window_proto_fields_roundtrip() {
+        let ctx = window_context();
+        let window = WindowFunction {
+            arguments: vec![FunctionArgument {
+                arg_type: Some(ArgType::Value(literal_bool(true))),
+            }],
+            partitions: vec![literal_bool(true)],
+            sorts: vec![SortField {
+                expr: Some(literal_bool(true)),
+                sort_kind: Some(SortKind::Direction(SortDirection::AscNullsLast as i32)),
+            }],
+            phase: AggregationPhase::InitialToResult as i32,
+            invocation: AggregationInvocation::Distinct as i32,
+            bounds_type: BoundsType::Rows as i32,
+            lower_bound: Some(Bound {
+                kind: Some(bound::Kind::Preceding(bound::Preceding { offset: 3 })),
+            }),
+            upper_bound: Some(Bound {
+                kind: Some(bound::Kind::Following(bound::Following { offset: 2 })),
+            }),
+            ..count_window()
+        };
+        let expected = "count(true):i64 over (partitions=(true), sorts=((true, &AscNullsLast)), phase=&InitialToResult, invocation=&Distinct, bounds_type=&Rows, lower_bound=preceding(3), upper_bound=following(2))";
+        assert_eq!(ctx.textify_no_errors(&window), expected);
+        let parsed = Expression::parse(&ctx.extensions, expected).unwrap();
+        assert_eq!(parsed.rex_type, Some(RexType::WindowFunction(window)));
+    }
+
+    #[test]
+    fn malformed_window_proto_accumulates_errors_and_keeps_formatting() {
+        let ctx = window_context();
+        let window = WindowFunction {
+            phase: 99,
+            invocation: -1,
+            bounds_type: 42,
+            output_type: None,
+            arguments: vec![FunctionArgument { arg_type: None }],
+            partitions: vec![Expression { rex_type: None }],
+            sorts: vec![SortField {
+                expr: None,
+                sort_kind: None,
+            }],
+            lower_bound: Some(Bound { kind: None }),
+            upper_bound: Some(Bound {
+                kind: Some(bound::Kind::CurrentRow(bound::CurrentRow {})),
+            }),
+            ..count_window()
+        };
+        let (text, errors) = ctx.textify(&window);
+        assert_eq!(errors.0.len(), 9, "{errors:?}");
+        assert!(text.starts_with("count(!{"), "{text}");
+        assert!(text.ends_with(", upper_bound=&CurrentRow)"), "{text}");
+        for field in ["phase", "invocation", "bounds_type", "output_type", "kind"] {
+            assert!(
+                errors.0.iter().any(|e| e.to_string().contains(field)),
+                "Missing diagnostic for {field}: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn window_comparison_sort_is_diagnosed() {
+        let ctx = window_context();
+        let window = WindowFunction {
+            sorts: vec![SortField {
+                expr: Some(literal_bool(true)),
+                sort_kind: Some(SortKind::ComparisonFunctionReference(1)),
+            }],
+            upper_bound: Some(Bound {
+                kind: Some(bound::Kind::CurrentRow(bound::CurrentRow {})),
+            }),
+            ..count_window()
+        };
+        let (text, errors) = ctx.textify(&window);
+        assert_eq!(errors.0.len(), 1, "{errors:?}");
+        assert!(text.contains("!{"), "{text}");
+        assert!(text.ends_with("upper_bound=&CurrentRow)"), "{text}");
     }
 
     fn non_nullable_literal(lit: expr::literal::LiteralType) -> expr::Literal {

@@ -462,7 +462,7 @@ Root[result]
 
 #### Syntax
 
-`expression := function_call / reference / expression_literal / cast_expression / if_then`
+`expression := window_function / function_call / reference / expression_literal / cast_expression / if_then`
 
 ### Examples
 
@@ -585,6 +585,77 @@ count():i64
 // Signature: resolves if "count:" is registered exactly once with
 // type signature "" (zero arguments)
 count:():i64
+```
+
+### Window Functions
+
+Substrait's [`Expression.WindowFunction`](https://github.com/substrait-io/substrait/blob/v0.63.0/proto/substrait/algebra.proto#L1254-L1387)
+is represented as a function call followed by `over (...)`. This distinguishes
+window evaluation from a scalar call to the same function.
+
+```text
+window_function := function_call "over" "(" (window_attribute ("," window_attribute)*)? ")"
+window_attribute := "partitions=" "(" (expression ("," expression)*)? ")"
+                  / "sorts=" "(" (sort_field ("," sort_field)*)? ")"
+                  / "phase=" aggregation_phase
+                  / "invocation=" aggregation_invocation
+                  / "bounds_type=" bounds_type
+                  / "lower_bound=" window_bound
+                  / "upper_bound=" window_bound
+aggregation_phase := "&Unspecified" / "&InitialToIntermediate"
+                   / "&IntermediateToIntermediate" / "&InitialToResult"
+                   / "&IntermediateToResult"
+aggregation_invocation := "&Unspecified" / "&All" / "&Distinct"
+bounds_type := "&Unspecified" / "&Rows" / "&Range"
+window_bound := "&Unbounded" / "&CurrentRow"
+              / "preceding(" integer ")" / "following(" integer ")"
+```
+
+Attributes may appear in any order but may not repeat. Canonical output uses
+the order shown above and omits empty lists and unspecified enums. Omitted
+attributes retain protobuf defaults: empty partitions and sorts, unspecified
+phase, invocation and bounds type, and absent bounds. In particular, an absent
+bound is preserved as absent rather than rewritten to an explicit `&Unbounded`.
+Substrait interprets absent lower and upper bounds as the start and end of the
+partition, respectively, and an unspecified invocation as `ALL`.
+
+`sort_field` uses the same `(expression, &Direction)` syntax as a Sort relation,
+including `&AscNullsFirst`, `&AscNullsLast`, `&DescNullsFirst`, and
+`&DescNullsLast`. Comparison-function sorts are currently unsupported.
+Bounds use signed 64-bit offsets. Substrait requires positive offsets, using
+`&CurrentRow` for zero; conversion preserves representable offsets without
+performing semantic validation.
+
+As with scalar and aggregate calls, parsing currently accepts only value
+arguments without function options. Formatting uses the shared function-call
+formatter for arguments and options and ignores deprecated `args`, without
+additional diagnostics. Calls with type or enum arguments or function options
+cannot currently roundtrip through the text parser.
+
+```rust
+# use substrait_explain::{Parser, format};
+# let text = r#"
+=== Extensions
+URNs:
+  @  1: extension:io.substrait:functions_aggregate_generic
+Functions:
+  ##  7 @  1: count:
+
+=== Plan
+Root[total]
+  Project[count():i64 over (phase=&InitialToResult, invocation=&All, bounds_type=&Rows, lower_bound=&Unbounded, upper_bound=&Unbounded)]
+    Read[events => id:i64]
+# "#;
+# let plan = Parser::parse(text).unwrap();
+# let (actual, errors) = format(&plan);
+# assert!(errors.is_empty(), "{errors:?}");
+# assert_eq!(actual.trim(), text.trim());
+```
+
+A partitioned running total, for example, can be written as:
+
+```text
+sum($1):i64 over (partitions=($0), sorts=(($2, &AscNullsLast)), phase=&InitialToResult, bounds_type=&Rows, lower_bound=&Unbounded, upper_bound=&CurrentRow)
 ```
 
 ### Cast Expressions

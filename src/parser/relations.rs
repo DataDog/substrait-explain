@@ -749,14 +749,19 @@ fn parse_aggregate_output(
         let span = output_item.as_span();
         let inner_item = unwrap_single_pair(output_item.clone());
 
-        if inner_item.as_rule() == Rule::function_call {
+        // Both call kinds have a function_expression wrapper. Only a plain
+        // call (without a window_clause sibling) can be an aggregate measure.
+        if inner_item.as_rule() == Rule::function_expression
+            && inner_item.clone().into_inner().count() == 1
+        {
             let expression = Expression::parse_pair(extensions, output_item)?;
             if let Some(&index) = grouping_positions.get(&expression_key(&expression)) {
                 output_mapping.push(index as i32);
                 continue;
             }
 
-            let measure = aggregate_rel::Measure::parse_pair(extensions, inner_item)?;
+            let measure =
+                aggregate_rel::Measure::parse_pair(extensions, unwrap_single_pair(inner_item))?;
             output_mapping.push(grouping_expressions.len() as i32 + measures.len() as i32);
             measures.push(measure);
             continue;
@@ -888,13 +893,13 @@ impl ScopedParsePair for SortField {
         assert_eq!(pair.as_rule(), Self::rule());
         let mut iter = RuleIter::from(pair.into_inner());
         let expression_pair = iter.pop(Rule::expression);
-        let expression = Expression::parse_pair(extensions, expression_pair)?;
         let direction_pair = iter.pop(Rule::sort_direction);
+        iter.done();
+        let expression = Expression::parse_pair(extensions, expression_pair)?;
         let direction = sort_direction_from_str(
             direction_pair.as_str().trim_start_matches('&'),
             direction_pair.as_span(),
         )?;
-        iter.done();
         Ok(SortField {
             expr: Some(expression),
             // TODO: Add support for SortKind::ComparisonFunctionReference
