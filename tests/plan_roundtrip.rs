@@ -202,6 +202,15 @@ Root[a, b]
 }
 
 #[test]
+fn test_clustered_sort_relation_roundtrip() {
+    let plan = r#"=== Plan
+Root[a, b]
+  Sort[($0, &Clustered), ($1, &DescNullsLast) => $0, $1]
+    Read[table => a:i32, b:string]"#;
+    roundtrip_plan(plan);
+}
+
+#[test]
 fn test_sort_relation_with_scalar_function_expressions_roundtrip() {
     let plan = r#"=== Extensions
 URNs:
