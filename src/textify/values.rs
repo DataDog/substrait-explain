@@ -7,7 +7,6 @@ use std::fmt;
 
 use prost::UnknownEnumValue;
 use substrait::proto::aggregate_function::AggregationInvocation;
-use substrait::proto::expression::window_function::BoundsType;
 use substrait::proto::sort_field::{SortDirection, SortKind};
 use substrait::proto::{
     AggregateFunction, AggregationPhase, Expression, SortField, Type, join_rel, set_rel,
@@ -299,16 +298,6 @@ impl ValueEnum for AggregationInvocation {
             AggregationInvocation::Distinct => "Distinct",
         };
         Ok(Cow::Borrowed(s))
-    }
-}
-
-impl ValueEnum for BoundsType {
-    fn as_enum_str(&self) -> Result<Cow<'static, str>, PlanError> {
-        Ok(Cow::Borrowed(match self {
-            BoundsType::Unspecified => "Unspecified",
-            BoundsType::Rows => "Rows",
-            BoundsType::Range => "Range",
-        }))
     }
 }
 

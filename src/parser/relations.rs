@@ -24,7 +24,7 @@ use crate::extensions::any::Any;
 use crate::extensions::registry::ExtensionError;
 use crate::extensions::{AddendumKind, ExtensionArgs, ExtensionRegistry, SimpleExtensions};
 use crate::parser::errors::{ParseContext, ParseError};
-use crate::parser::expressions::{FieldIndex, Name};
+use crate::parser::expressions::{FieldIndex, FunctionExpression, Name};
 
 /// Parsing context for relations that includes extensions, registry, and optional warning collection
 pub struct RelationParsingContext<'a> {
@@ -749,35 +749,30 @@ fn parse_aggregate_output(
         let span = output_item.as_span();
         let inner_item = unwrap_single_pair(output_item.clone());
 
-        // Both call kinds have a function_expression wrapper. Only a plain
-        // call (without a window_clause sibling) can be an aggregate measure.
-        if inner_item.as_rule() == Rule::function_expression
-            && inner_item.clone().into_inner().count() == 1
-        {
-            let expression = Expression::parse_pair(extensions, output_item)?;
-            if let Some(&index) = grouping_positions.get(&expression_key(&expression)) {
-                output_mapping.push(index as i32);
-                continue;
-            }
-
-            let measure =
-                aggregate_rel::Measure::parse_pair(extensions, unwrap_single_pair(inner_item))?;
+        let function = if inner_item.as_rule() == Rule::function_expression {
+            Some(FunctionExpression::parse_pair(extensions, inner_item)?)
+        } else {
+            None
+        };
+        let expression = match &function {
+            Some(function) => function.clone().into_expression(),
+            None => Expression::parse_pair(extensions, output_item)?,
+        };
+        if let Some(&index) = grouping_positions.get(&expression_key(&expression)) {
+            output_mapping.push(index as i32);
+            continue;
+        }
+        if let Some(measure) = function.and_then(FunctionExpression::into_measure) {
             output_mapping.push(grouping_expressions.len() as i32 + measures.len() as i32);
             measures.push(measure);
             continue;
         }
 
-        let expression = Expression::parse_pair(extensions, output_item)?;
-        match grouping_positions.get(&expression_key(&expression)) {
-            Some(&index) => output_mapping.push(index as i32),
-            None => {
-                return Err(MessageParseError::invalid(
-                    "AggregateRel",
-                    span,
-                    "output expression is not an aggregate measure and does not match any grouping expression",
-                ));
-            }
-        }
+        return Err(MessageParseError::invalid(
+            "AggregateRel",
+            span,
+            "output expression is not an aggregate measure and does not match any grouping expression",
+        ));
     }
 
     Ok((measures, output_mapping))

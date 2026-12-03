@@ -718,88 +718,117 @@ impl Textify for ScalarFunction {
     }
 }
 
+/// An absent protobuf bound has the same meaning as an explicit unbounded one.
+struct WindowBound<'a>(Option<&'a Bound>);
+
+impl WindowBound<'_> {
+    fn is_unbounded(&self) -> bool {
+        self.0.is_none()
+            || matches!(
+                self.0.and_then(|bound| bound.kind.as_ref()),
+                Some(bound::Kind::Unbounded(_))
+            )
+    }
+}
+
 impl Textify for WindowFunction {
     fn name() -> &'static str {
         "WindowFunction"
     }
 
     fn textify<S: Scope, W: fmt::Write>(&self, ctx: &S, w: &mut W) -> fmt::Result {
-        write!(
-            w,
-            "{}{} over (",
-            ctx.display(&FunctionInvocation::from(self)),
-            ctx.display(&OutputType(self.output_type.as_ref()))
-        )?;
+        write!(w, "{} over (", ctx.display(&FunctionInvocation::from(self)))?;
         let mut separator = "";
         if !self.partitions.is_empty() {
-            write!(w, "partitions=({})", ctx.separated(&self.partitions, ", "))?;
+            write!(w, "partition=[{}]", ctx.separated(&self.partitions, ", "))?;
             separator = ", ";
         }
         if !self.sorts.is_empty() {
             let sorts: Vec<_> = self.sorts.iter().map(Value::from).collect();
-            write!(w, "{separator}sorts=({})", ctx.separated(&sorts, ", "))?;
+            write!(w, "{separator}order=[{}]", ctx.separated(&sorts, ", "))?;
             separator = ", ";
         }
-        for (field, raw, value) in [
-            (
-                "phase",
-                self.phase,
-                decode_enum_field::<AggregationPhase>(self.phase, Self::name(), "phase"),
-            ),
-            (
-                "invocation",
+        let lower = WindowBound(self.lower_bound.as_ref());
+        let upper = WindowBound(self.upper_bound.as_ref());
+        let frame = match BoundsType::try_from(self.bounds_type) {
+            Ok(BoundsType::Rows) => Ok("rows"),
+            Ok(BoundsType::Range) if self.sorts.len() == 1 => Ok("range"),
+            Ok(BoundsType::Range) => Err(PlanError::invalid(
+                Self::name(),
+                Some("sorts"),
+                "RANGE frame requires exactly one order field",
+            )),
+            Ok(BoundsType::Unspecified) if lower.is_unbounded() && upper.is_unbounded() => {
+                Ok("rows")
+            }
+            Ok(BoundsType::Unspecified) => Err(PlanError::invalid(
+                Self::name(),
+                Some("bounds_type"),
+                "Unspecified window bounds_type requires both bounds to be unbounded",
+            )),
+            Err(_) => Err(PlanError::invalid(
+                Self::name(),
+                Some("bounds_type"),
+                format!("Unknown WindowFunction.bounds_type: {}", self.bounds_type),
+            )),
+        };
+        write!(w, "{separator}")?;
+        match frame {
+            Ok(name) => write!(w, "{name}")?,
+            Err(error) => write!(w, "{}", ctx.failure(error))?,
+        }
+        write!(w, "=({}, {}), ", ctx.display(&lower), ctx.display(&upper))?;
+        let phase = decode_enum_field::<AggregationPhase>(self.phase, Self::name(), "phase");
+        write!(w, "phase={}", ctx.display(&phase))?;
+        if self.invocation != AggregationInvocation::All as i32 {
+            let invocation = decode_enum_field::<AggregationInvocation>(
                 self.invocation,
-                decode_enum_field::<AggregationInvocation>(
-                    self.invocation,
-                    Self::name(),
-                    "invocation",
-                ),
-            ),
-            (
-                "bounds_type",
-                self.bounds_type,
-                decode_enum_field::<BoundsType>(self.bounds_type, Self::name(), "bounds_type"),
-            ),
-        ] {
-            if raw != 0 {
-                write!(w, "{separator}{field}={}", ctx.display(&value))?;
-                separator = ", ";
-            }
+                Self::name(),
+                "invocation",
+            );
+            write!(w, ", invocation={}", ctx.display(&invocation))?;
         }
-        for (field, bound) in [
-            ("lower_bound", &self.lower_bound),
-            ("upper_bound", &self.upper_bound),
-        ] {
-            if let Some(bound) = bound {
-                write!(w, "{separator}{field}={}", ctx.display(bound))?;
-                separator = ", ";
-            }
-        }
-        write!(w, ")")
+        write!(
+            w,
+            "){}",
+            ctx.display(&OutputType(self.output_type.as_ref()))
+        )
     }
 }
 
-impl Textify for Bound {
+impl Textify for WindowBound<'_> {
     fn name() -> &'static str {
         "WindowFunction.Bound"
     }
 
     fn textify<S: Scope, W: fmt::Write>(&self, ctx: &S, w: &mut W) -> fmt::Result {
-        match self.kind.as_ref() {
-            Some(bound::Kind::Unbounded(_)) => write!(w, "&Unbounded"),
-            Some(bound::Kind::CurrentRow(_)) => write!(w, "&CurrentRow"),
-            Some(bound::Kind::Preceding(p)) => write!(w, "preceding({})", p.offset),
-            Some(bound::Kind::Following(f)) => write!(w, "following({})", f.offset),
-            None => write!(
-                w,
-                "{}",
-                ctx.failure(PlanError::invalid(
-                    Self::name(),
-                    Some("kind"),
-                    "Window bound kind must be set",
-                ))
+        let Some(bound) = self.0 else {
+            return write!(w, "_");
+        };
+        let error = match bound.kind.as_ref() {
+            Some(bound::Kind::Unbounded(_)) => return write!(w, "_"),
+            Some(bound::Kind::CurrentRow(_)) => return write!(w, "&Current"),
+            Some(bound::Kind::Preceding(p)) if p.offset > 0 => return write!(w, "-{}", p.offset),
+            Some(bound::Kind::Following(f)) if f.offset > 0 => return write!(w, "{}", f.offset),
+            Some(bound::Kind::Preceding(p)) => PlanError::invalid(
+                Self::name(),
+                Some("offset"),
+                format!(
+                    "Preceding offset must be strictly positive, got {}",
+                    p.offset
+                ),
             ),
-        }
+            Some(bound::Kind::Following(f)) => PlanError::invalid(
+                Self::name(),
+                Some("offset"),
+                format!(
+                    "Following offset must be strictly positive, got {}",
+                    f.offset
+                ),
+            ),
+            None => PlanError::invalid(Self::name(), Some("kind"), "Window bound kind must be set"),
+        };
+        write!(w, "{}", ctx.failure(error))
     }
 }
 
@@ -1029,7 +1058,6 @@ mod tests {
     use super::*;
     use crate::extensions::simple::{ExtensionKind, MissingReference};
     use crate::fixtures::{TestContext, parse_type};
-    use crate::parser::common::test_support::ScopedParse;
     use crate::textify::foundation::{FormatError, FormatErrorType};
 
     fn literal_bool(value: bool) -> Expression {
@@ -1057,7 +1085,7 @@ mod tests {
     }
 
     #[test]
-    fn window_proto_fields_roundtrip() {
+    fn window_proto_fields_textify() {
         let ctx = window_context();
         let window = WindowFunction {
             arguments: vec![FunctionArgument {
@@ -1079,10 +1107,8 @@ mod tests {
             }),
             ..count_window()
         };
-        let expected = "count(true):i64 over (partitions=(true), sorts=((true, &AscNullsLast)), phase=&InitialToResult, invocation=&Distinct, bounds_type=&Rows, lower_bound=preceding(3), upper_bound=following(2))";
+        let expected = "count(true) over (partition=[true], order=[(true, &AscNullsLast)], rows=(-3, 2), phase=&InitialToResult, invocation=&Distinct):i64";
         assert_eq!(ctx.textify_no_errors(&window), expected);
-        let parsed = Expression::parse(&ctx.extensions, expected).unwrap();
-        assert_eq!(parsed.rex_type, Some(RexType::WindowFunction(window)));
     }
 
     #[test]
@@ -1107,8 +1133,10 @@ mod tests {
         };
         let (text, errors) = ctx.textify(&window);
         assert_eq!(errors.0.len(), 9, "{errors:?}");
-        assert!(text.starts_with("count(!{"), "{text}");
-        assert!(text.ends_with(", upper_bound=&CurrentRow)"), "{text}");
+        assert_eq!(
+            text,
+            "count(!{ArgType}) over (partition=[!{RexType}], order=[(!{SortField}, !{SortKind})], !{WindowFunction}=(!{WindowFunction.Bound}, &Current), phase=!{WindowFunction}, invocation=!{WindowFunction})!{OutputType}"
+        );
         for field in ["phase", "invocation", "bounds_type", "output_type", "kind"] {
             assert!(
                 errors.0.iter().any(|e| e.to_string().contains(field)),
@@ -1121,6 +1149,7 @@ mod tests {
     fn window_comparison_sort_is_diagnosed() {
         let ctx = window_context();
         let window = WindowFunction {
+            bounds_type: BoundsType::Rows as i32,
             sorts: vec![SortField {
                 expr: Some(literal_bool(true)),
                 sort_kind: Some(SortKind::ComparisonFunctionReference(1)),
@@ -1132,8 +1161,93 @@ mod tests {
         };
         let (text, errors) = ctx.textify(&window);
         assert_eq!(errors.0.len(), 1, "{errors:?}");
-        assert!(text.contains("!{"), "{text}");
-        assert!(text.ends_with("upper_bound=&CurrentRow)"), "{text}");
+        assert_eq!(
+            text,
+            "count() over (order=[(true, !{SortKind})], rows=(_, &Current), phase=&Unspecified, invocation=&Unspecified):i64"
+        );
+    }
+
+    #[test]
+    fn invalid_window_offsets_and_missing_bound_kinds_are_diagnosed() {
+        let ctx = window_context();
+        for (kind, expected_error) in [
+            (
+                Some(bound::Kind::Preceding(bound::Preceding { offset: 0 })),
+                "Preceding offset must be strictly positive",
+            ),
+            (
+                Some(bound::Kind::Preceding(bound::Preceding {
+                    offset: i64::MIN,
+                })),
+                "Preceding offset must be strictly positive",
+            ),
+            (
+                Some(bound::Kind::Following(bound::Following { offset: 0 })),
+                "Following offset must be strictly positive",
+            ),
+            (
+                Some(bound::Kind::Following(bound::Following { offset: -1 })),
+                "Following offset must be strictly positive",
+            ),
+            (None, "Window bound kind must be set"),
+        ] {
+            let window = WindowFunction {
+                bounds_type: BoundsType::Rows as i32,
+                lower_bound: Some(Bound { kind }),
+                ..count_window()
+            };
+            let (text, errors) = ctx.textify(&window);
+            assert_eq!(errors.0.len(), 1, "{errors:?}");
+            assert!(
+                errors.0[0].to_string().contains(expected_error),
+                "{errors:?}"
+            );
+            assert_eq!(
+                text,
+                "count() over (rows=(!{WindowFunction.Bound}, _), phase=&Unspecified, invocation=&Unspecified):i64"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_window_frame_types_keep_formatting_with_error_tokens() {
+        let ctx = window_context();
+        let current = Some(Bound {
+            kind: Some(bound::Kind::CurrentRow(bound::CurrentRow {})),
+        });
+        for (bounds_type, lower_bound, expected_error, expected_text) in [
+            (
+                BoundsType::Unspecified as i32,
+                current,
+                "requires both bounds to be unbounded",
+                "count() over (!{WindowFunction}=(&Current, _), phase=&Unspecified, invocation=&Unspecified):i64",
+            ),
+            (
+                BoundsType::Range as i32,
+                None,
+                "RANGE frame requires exactly one order field",
+                "count() over (!{WindowFunction}=(_, _), phase=&Unspecified, invocation=&Unspecified):i64",
+            ),
+            (
+                42,
+                None,
+                "Unknown WindowFunction.bounds_type: 42",
+                "count() over (!{WindowFunction}=(_, _), phase=&Unspecified, invocation=&Unspecified):i64",
+            ),
+        ] {
+            let window = WindowFunction {
+                bounds_type,
+                lower_bound,
+                ..count_window()
+            };
+            let (text, errors) = ctx.textify(&window);
+            assert_eq!(errors.0.len(), 1, "{errors:?}");
+            assert!(
+                errors.0[0].to_string().contains(expected_error),
+                "{errors:?}"
+            );
+            assert_eq!(text, expected_text);
+        }
     }
 
     fn non_nullable_literal(lit: expr::literal::LiteralType) -> expr::Literal {

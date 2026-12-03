@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter};
 use std::mem::size_of;
 use std::str::FromStr;
@@ -23,7 +22,8 @@ use substrait::proto::expression::{
 use substrait::proto::function_argument::ArgType;
 use substrait::proto::r#type::{Fp64, I64, Kind, Nullability};
 use substrait::proto::{
-    AggregateFunction, AggregationPhase, Expression, FunctionArgument, SortField, Type,
+    AggregateFunction, AggregationPhase, Expression, FunctionArgument, FunctionOption, SortField,
+    Type,
 };
 
 use super::types::get_and_validate_anchor;
@@ -820,6 +820,103 @@ impl ScopedParsePair for FunctionArguments {
     }
 }
 
+/// Fields shared by scalar, aggregate and window calls.
+#[derive(Clone)]
+pub(crate) struct ParsedFunctionCall {
+    function_reference: u32,
+    arguments: Vec<FunctionArgument>,
+    options: Vec<FunctionOption>,
+    output_type: Type,
+}
+
+impl ParsedFunctionCall {
+    fn parse_parts(
+        extensions: &SimpleExtensions,
+        reference: Pair<Rule>,
+        arguments: Pair<Rule>,
+        output_type: Pair<Rule>,
+        span: pest::Span,
+    ) -> Result<Self, MessageParseError> {
+        let reference = FunctionReference::parse_pair(reference);
+        let FunctionArguments(arguments) = FunctionArguments::parse_pair(extensions, arguments)?;
+        let output_type = Type::parse_pair(extensions, output_type)?;
+        Ok(Self {
+            function_reference: reference.resolve(extensions, span)?,
+            arguments,
+            options: vec![], // TODO: Function Options
+            output_type,
+        })
+    }
+
+    fn into_measure(self) -> Measure {
+        Measure {
+            measure: Some(AggregateFunction {
+                function_reference: self.function_reference,
+                arguments: self.arguments,
+                options: self.options,
+                output_type: Some(self.output_type),
+                ..Default::default()
+            }),
+            filter: None, // TODO: per-measure filters
+        }
+    }
+
+    fn into_window(self, attributes: WindowAttributes) -> WindowFunction {
+        let frame = attributes.frame.unwrap_or_default();
+        WindowFunction {
+            function_reference: self.function_reference,
+            arguments: self.arguments,
+            options: self.options,
+            output_type: Some(self.output_type),
+            partitions: attributes.partition.unwrap_or_default(),
+            sorts: attributes.order.unwrap_or_default(),
+            phase: attributes.phase.unwrap_or(AggregationPhase::Unspecified) as i32,
+            invocation: attributes.invocation.unwrap_or(AggregationInvocation::All) as i32,
+            bounds_type: frame.bounds_type as i32,
+            lower_bound: Some(frame.lower),
+            upper_bound: Some(frame.upper),
+            ..Default::default()
+        }
+    }
+}
+
+impl From<ParsedFunctionCall> for ScalarFunction {
+    fn from(call: ParsedFunctionCall) -> Self {
+        Self {
+            function_reference: call.function_reference,
+            arguments: call.arguments,
+            options: call.options,
+            output_type: Some(call.output_type),
+            #[allow(deprecated)]
+            args: vec![],
+        }
+    }
+}
+
+impl ScopedParsePair for ParsedFunctionCall {
+    fn rule() -> Rule {
+        Rule::function_call
+    }
+
+    fn message() -> &'static str {
+        "FunctionCall"
+    }
+
+    fn parse_pair(
+        extensions: &SimpleExtensions,
+        pair: Pair<Rule>,
+    ) -> Result<Self, MessageParseError> {
+        assert_eq!(pair.as_rule(), Self::rule());
+        let span = pair.as_span();
+        let mut pairs = pair.into_inner();
+        let reference = pairs.next().unwrap();
+        let arguments = pairs.next().unwrap();
+        let output_type = pairs.next().unwrap();
+        assert!(pairs.next().is_none());
+        Self::parse_parts(extensions, reference, arguments, output_type, span)
+    }
+}
+
 impl ScopedParsePair for ScalarFunction {
     fn rule() -> Rule {
         Rule::function_call
@@ -834,38 +931,35 @@ impl ScopedParsePair for ScalarFunction {
         pair: Pair<Rule>,
     ) -> Result<Self, MessageParseError> {
         assert_eq!(pair.as_rule(), Self::rule());
-        let span = pair.as_span();
-        let mut iter = RuleIter::from(pair.into_inner());
-
-        // Drain the iterator into raw pairs before any fallible parsing, so an
-        // early return doesn't trip the RuleIter drop guard with pairs still
-        // pending.
-        let reference_pair = iter.pop(Rule::function_reference);
-        let args_pair = iter.pop(Rule::argument_list);
-        let type_pair = iter.pop(Rule::r#type);
-        iter.done();
-
-        let reference = FunctionReference::parse_pair(reference_pair);
-        let FunctionArguments(arguments) = FunctionArguments::parse_pair(extensions, args_pair)?;
-        // Required output type (e.g., :i64); the grammar guarantees its presence.
-        let output_type = Type::parse_pair(extensions, type_pair)?;
-
-        // Resolve the function reference against the registry last, once the
-        // rest of the call has parsed cleanly.
-        let function_reference = reference.resolve(extensions, span)?;
-        Ok(ScalarFunction {
-            function_reference,
-            arguments,
-            options: vec![], // TODO: Function Options
-            output_type: Some(output_type),
-            #[allow(deprecated)]
-            args: vec![],
-        })
+        Ok(ParsedFunctionCall::parse_pair(extensions, pair)?.into())
     }
 }
 
-/// A scalar call, or a window call when an `over` clause is present.
-struct FunctionExpression(RexType);
+/// Keep the call and optional window binding separate until its context is known.
+#[derive(Clone)]
+pub(crate) struct FunctionExpression {
+    call: ParsedFunctionCall,
+    window: Option<WindowAttributes>,
+}
+
+impl FunctionExpression {
+    pub(crate) fn into_expression(self) -> Expression {
+        let rex_type = match self.window {
+            Some(attributes) => RexType::WindowFunction(self.call.into_window(attributes)),
+            None => RexType::ScalarFunction(self.call.into()),
+        };
+        Expression {
+            rex_type: Some(rex_type),
+        }
+    }
+
+    pub(crate) fn into_measure(self) -> Option<Measure> {
+        match self.window {
+            None => Some(self.call.into_measure()),
+            Some(_) => None,
+        }
+    }
+}
 
 impl ScopedParsePair for FunctionExpression {
     fn rule() -> Rule {
@@ -881,97 +975,195 @@ impl ScopedParsePair for FunctionExpression {
         pair: Pair<Rule>,
     ) -> Result<Self, MessageParseError> {
         assert_eq!(pair.as_rule(), Self::rule());
-        let mut pairs = pair.into_inner();
-        let scalar = ScalarFunction::parse_pair(extensions, pairs.next().unwrap())?;
-        let Some(clause) = pairs.next() else {
-            return Ok(Self(RexType::ScalarFunction(scalar)));
+        let span = pair.as_span();
+        let mut iter = RuleIter::from(pair.into_inner());
+        let reference = iter.pop(Rule::function_reference);
+        let arguments = iter.pop(Rule::argument_list);
+        let clause = iter.try_pop(Rule::window_clause);
+        let output_type = iter.pop(Rule::r#type);
+        iter.done();
+        let call =
+            ParsedFunctionCall::parse_parts(extensions, reference, arguments, output_type, span)?;
+        let window = clause
+            .map(|clause| WindowAttributes::parse_pair(extensions, clause))
+            .transpose()?;
+        Ok(Self { call, window })
+    }
+}
+
+#[derive(Clone)]
+struct WindowFrame {
+    bounds_type: BoundsType,
+    lower: Bound,
+    upper: Bound,
+}
+
+impl Default for WindowFrame {
+    fn default() -> Self {
+        let unbounded = Bound {
+            kind: Some(bound::Kind::Unbounded(bound::Unbounded {})),
         };
-        assert_eq!(clause.as_rule(), Rule::window_clause);
-        assert!(pairs.next().is_none());
-        let mut window = WindowFunction {
-            function_reference: scalar.function_reference,
-            arguments: scalar.arguments,
-            options: scalar.options,
-            output_type: scalar.output_type,
-            ..Default::default()
-        };
-        let mut seen = HashSet::new();
-        for attribute in clause.into_inner() {
+        Self {
+            bounds_type: BoundsType::Rows,
+            lower: unbounded,
+            upper: unbounded,
+        }
+    }
+}
+
+/// Options retain presence while parsing, for precise duplicate diagnostics.
+#[derive(Clone, Default)]
+struct WindowAttributes {
+    partition: Option<Vec<Expression>>,
+    order: Option<Vec<SortField>>,
+    phase: Option<AggregationPhase>,
+    invocation: Option<AggregationInvocation>,
+    frame: Option<WindowFrame>,
+}
+
+fn set_window_attribute<T>(
+    slot: &mut Option<T>,
+    value: T,
+    span: pest::Span,
+    name: &str,
+) -> Result<(), MessageParseError> {
+    if slot.replace(value).is_some() {
+        return Err(MessageParseError::invalid(
+            "WindowFunction",
+            span,
+            format!("Duplicate window attribute {name}"),
+        ));
+    }
+    Ok(())
+}
+
+fn parse_aggregation_phase(pair: Pair<Rule>) -> Result<AggregationPhase, MessageParseError> {
+    assert_eq!(pair.as_rule(), Rule::enum_value);
+    match pair.as_str() {
+        "&Unspecified" => Ok(AggregationPhase::Unspecified),
+        "&InitialToIntermediate" => Ok(AggregationPhase::InitialToIntermediate),
+        "&IntermediateToIntermediate" => Ok(AggregationPhase::IntermediateToIntermediate),
+        "&InitialToResult" => Ok(AggregationPhase::InitialToResult),
+        "&IntermediateToResult" => Ok(AggregationPhase::IntermediateToResult),
+        value => Err(MessageParseError::invalid(
+            "WindowFunction",
+            pair.as_span(),
+            format!("Unknown phase {value}"),
+        )),
+    }
+}
+
+fn parse_aggregation_invocation(
+    pair: Pair<Rule>,
+) -> Result<AggregationInvocation, MessageParseError> {
+    assert_eq!(pair.as_rule(), Rule::enum_value);
+    match pair.as_str() {
+        "&Unspecified" => Ok(AggregationInvocation::Unspecified),
+        "&All" => Ok(AggregationInvocation::All),
+        "&Distinct" => Ok(AggregationInvocation::Distinct),
+        value => Err(MessageParseError::invalid(
+            "WindowFunction",
+            pair.as_span(),
+            format!("Unknown invocation {value}"),
+        )),
+    }
+}
+
+impl ScopedParsePair for WindowAttributes {
+    fn rule() -> Rule {
+        Rule::window_clause
+    }
+
+    fn message() -> &'static str {
+        "WindowFunction"
+    }
+
+    fn parse_pair(
+        extensions: &SimpleExtensions,
+        pair: Pair<Rule>,
+    ) -> Result<Self, MessageParseError> {
+        assert_eq!(pair.as_rule(), Self::rule());
+        let clause_span = pair.as_span();
+        let mut attributes = Self::default();
+        for attribute in pair.into_inner() {
             let attribute = unwrap_single_pair(attribute);
-            let rule = attribute.as_rule();
-            if !seen.insert(rule) {
-                return Err(MessageParseError::invalid(
-                    Self::message(),
-                    attribute.as_span(),
-                    "Duplicate window attribute",
-                ));
-            }
-            match rule {
-                Rule::window_partitions => {
-                    window.partitions = attribute
+            let span = attribute.as_span();
+            // Every attribute rule includes its name followed by '='.
+            let name = attribute.as_str().split('=').next().unwrap().trim();
+            match attribute.as_rule() {
+                Rule::window_partition => {
+                    let values = attribute
                         .into_inner()
                         .map(|p| Expression::parse_pair(extensions, p))
                         .collect::<Result<_, _>>()?;
+                    set_window_attribute(&mut attributes.partition, values, span, name)?;
                 }
-                Rule::window_sorts => {
-                    window.sorts = attribute
+                Rule::window_order => {
+                    let values = attribute
                         .into_inner()
                         .map(|p| SortField::parse_pair(extensions, p))
                         .collect::<Result<_, _>>()?;
+                    set_window_attribute(&mut attributes.order, values, span, name)?;
                 }
-                Rule::window_lower_bound => {
-                    window.lower_bound = Some(Bound::parse_pair(
-                        extensions,
-                        unwrap_single_pair(attribute),
-                    )?);
-                }
-                Rule::window_upper_bound => {
-                    window.upper_bound = Some(Bound::parse_pair(
-                        extensions,
-                        unwrap_single_pair(attribute),
-                    )?);
-                }
-                Rule::window_phase | Rule::window_invocation | Rule::window_bounds_type => {
-                    let value = unwrap_single_pair(attribute);
-                    let raw = match (rule, value.as_str()) {
-                        (_, "&Unspecified") => 0,
-                        (Rule::window_phase, "&InitialToIntermediate") => {
-                            AggregationPhase::InitialToIntermediate as i32
-                        }
-                        (Rule::window_phase, "&IntermediateToIntermediate") => {
-                            AggregationPhase::IntermediateToIntermediate as i32
-                        }
-                        (Rule::window_phase, "&InitialToResult") => {
-                            AggregationPhase::InitialToResult as i32
-                        }
-                        (Rule::window_phase, "&IntermediateToResult") => {
-                            AggregationPhase::IntermediateToResult as i32
-                        }
-                        (Rule::window_invocation, "&All") => AggregationInvocation::All as i32,
-                        (Rule::window_invocation, "&Distinct") => {
-                            AggregationInvocation::Distinct as i32
-                        }
-                        (Rule::window_bounds_type, "&Rows") => BoundsType::Rows as i32,
-                        (Rule::window_bounds_type, "&Range") => BoundsType::Range as i32,
-                        _ => {
-                            return Err(MessageParseError::invalid(
-                                Self::message(),
-                                value.as_span(),
-                                format!("Unknown value {} for {rule:?}", value.as_str()),
-                            ));
-                        }
+                Rule::window_rows | Rule::window_range => {
+                    let bounds_type = if attribute.as_rule() == Rule::window_rows {
+                        BoundsType::Rows
+                    } else {
+                        BoundsType::Range
                     };
-                    match rule {
-                        Rule::window_phase => window.phase = raw,
-                        Rule::window_invocation => window.invocation = raw,
-                        Rule::window_bounds_type => window.bounds_type = raw,
-                        _ => unreachable!(),
+                    let frame = unwrap_single_pair(attribute);
+                    assert_eq!(frame.as_rule(), Rule::window_frame);
+                    let mut bounds = frame.into_inner();
+                    let lower = Bound::parse_pair(extensions, bounds.next().unwrap())?;
+                    let upper = Bound::parse_pair(extensions, bounds.next().unwrap())?;
+                    assert!(bounds.next().is_none());
+                    if let Some(previous) = &attributes.frame {
+                        let description = if previous.bounds_type == bounds_type {
+                            format!("Duplicate window attribute {name}")
+                        } else {
+                            "Specify only one frame: rows or range".to_owned()
+                        };
+                        return Err(MessageParseError::invalid(
+                            Self::message(),
+                            span,
+                            description,
+                        ));
                     }
+                    attributes.frame = Some(WindowFrame {
+                        bounds_type,
+                        lower,
+                        upper,
+                    });
+                }
+                Rule::window_phase => {
+                    let value = parse_aggregation_phase(unwrap_single_pair(attribute))?;
+                    set_window_attribute(&mut attributes.phase, value, span, name)?;
+                }
+                Rule::window_invocation => {
+                    let value = parse_aggregation_invocation(unwrap_single_pair(attribute))?;
+                    set_window_attribute(&mut attributes.invocation, value, span, name)?;
                 }
                 _ => unreachable!("Grammar guarantees a window attribute"),
             }
         }
-        Ok(Self(RexType::WindowFunction(window)))
+        if attributes.phase.is_none() {
+            return Err(MessageParseError::invalid(
+                Self::message(),
+                clause_span,
+                "Missing required phase attribute",
+            ));
+        }
+        if let Some(frame) = &attributes.frame
+            && frame.bounds_type == BoundsType::Range
+            && attributes.order.as_ref().map_or(0, Vec::len) != 1
+        {
+            return Err(MessageParseError::invalid(
+                Self::message(),
+                clause_span,
+                "range requires exactly one order field",
+            ));
+        }
+        Ok(attributes)
     }
 }
 
@@ -991,29 +1183,38 @@ impl ScopedParsePair for Bound {
         assert_eq!(pair.as_rule(), Self::rule());
         let inner = unwrap_single_pair(pair);
         let kind = match inner.as_rule() {
+            Rule::integer => {
+                let value = inner
+                    .as_str()
+                    .parse::<i64>()
+                    .map_err(|e| MessageParseError::invalid(Self::message(), inner.as_span(), e))?;
+                if value < 0 {
+                    let offset = value.checked_neg().ok_or_else(|| {
+                        MessageParseError::invalid(
+                            Self::message(),
+                            inner.as_span(),
+                            "Preceding offset exceeds i64::MAX",
+                        )
+                    })?;
+                    bound::Kind::Preceding(bound::Preceding { offset })
+                } else if value > 0 {
+                    bound::Kind::Following(bound::Following { offset: value })
+                } else {
+                    bound::Kind::CurrentRow(bound::CurrentRow {})
+                }
+            }
+            Rule::window_unbounded => bound::Kind::Unbounded(bound::Unbounded {}),
             Rule::enum_value => match inner.as_str() {
                 "&Unbounded" => bound::Kind::Unbounded(bound::Unbounded {}),
-                "&CurrentRow" => bound::Kind::CurrentRow(bound::CurrentRow {}),
+                "&Current" | "&CurrentRow" => bound::Kind::CurrentRow(bound::CurrentRow {}),
                 _ => {
                     return Err(MessageParseError::invalid(
                         Self::message(),
                         inner.as_span(),
-                        "Expected &Unbounded or &CurrentRow",
+                        "Expected a signed offset, _, &Unbounded or &Current",
                     ));
                 }
             },
-            Rule::window_preceding | Rule::window_following => {
-                let preceding = inner.as_rule() == Rule::window_preceding;
-                let offset = unwrap_single_pair(inner);
-                let offset = offset.as_str().parse::<i64>().map_err(|e| {
-                    MessageParseError::invalid(Self::message(), offset.as_span(), e)
-                })?;
-                if preceding {
-                    bound::Kind::Preceding(bound::Preceding { offset })
-                } else {
-                    bound::Kind::Following(bound::Following { offset })
-                }
-            }
             _ => unreachable!("Grammar guarantees a window bound"),
         };
         Ok(Bound { kind: Some(kind) })
@@ -1083,9 +1284,9 @@ impl ScopedParsePair for Expression {
             Rule::expression_literal => Ok(Expression {
                 rex_type: Some(RexType::Literal(Literal::parse_pair(extensions, inner)?)),
             }),
-            Rule::function_expression => Ok(Expression {
-                rex_type: Some(FunctionExpression::parse_pair(extensions, inner)?.0),
-            }),
+            Rule::function_expression => {
+                Ok(FunctionExpression::parse_pair(extensions, inner)?.into_expression())
+            }
             Rule::reference => Ok(Expression {
                 rex_type: Some(RexType::Selection(Box::new(FieldReference::parse_pair(
                     inner,
@@ -1204,40 +1405,6 @@ impl ParsePair for CompoundName {
     fn parse_pair(pair: Pair<Rule>) -> Self {
         assert_eq!(pair.as_rule(), Self::rule());
         CompoundName::new(pair.as_str())
-    }
-}
-
-impl ScopedParsePair for Measure {
-    fn rule() -> Rule {
-        Rule::function_call
-    }
-
-    fn message() -> &'static str {
-        "Measure"
-    }
-
-    fn parse_pair(
-        extensions: &SimpleExtensions,
-        pair: Pair<Rule>,
-    ) -> Result<Self, MessageParseError> {
-        assert_eq!(pair.as_rule(), Self::rule());
-
-        // Parse as ScalarFunction, then convert to AggregateFunction
-        let scalar = ScalarFunction::parse_pair(extensions, pair)?;
-        Ok(Measure {
-            measure: Some(AggregateFunction {
-                function_reference: scalar.function_reference,
-                arguments: scalar.arguments,
-                options: scalar.options,
-                output_type: scalar.output_type,
-                invocation: 0, // TODO: support invocation (ALL, DISTINCT, etc.)
-                phase: 0, // TODO: support phase (INITIAL_TO_RESULT, PARTIAL_TO_INTERMEDIATE, etc.)
-                sorts: vec![], // TODO: support sorts for ordered aggregates
-                #[allow(deprecated)]
-                args: scalar.args,
-            }),
-            filter: None, // TODO: support filter conditions on aggregate measures
-        })
     }
 }
 
