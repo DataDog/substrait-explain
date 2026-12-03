@@ -24,7 +24,7 @@ use crate::extensions::any::Any;
 use crate::extensions::registry::ExtensionError;
 use crate::extensions::{AddendumKind, ExtensionArgs, ExtensionRegistry, SimpleExtensions};
 use crate::parser::errors::{ParseContext, ParseError};
-use crate::parser::expressions::{FieldIndex, Name};
+use crate::parser::expressions::{FieldIndex, FunctionExpression, Name};
 
 /// Parsing context for relations that includes extensions, registry, and optional warning collection
 pub struct RelationParsingContext<'a> {
@@ -749,30 +749,30 @@ fn parse_aggregate_output(
         let span = output_item.as_span();
         let inner_item = unwrap_single_pair(output_item.clone());
 
-        if inner_item.as_rule() == Rule::function_call {
-            let expression = Expression::parse_pair(extensions, output_item)?;
-            if let Some(&index) = grouping_positions.get(&expression_key(&expression)) {
-                output_mapping.push(index as i32);
-                continue;
-            }
-
-            let measure = aggregate_rel::Measure::parse_pair(extensions, inner_item)?;
+        let function = if inner_item.as_rule() == Rule::function_expression {
+            Some(FunctionExpression::parse_pair(extensions, inner_item)?)
+        } else {
+            None
+        };
+        let expression = match &function {
+            Some(function) => function.clone().into_expression(),
+            None => Expression::parse_pair(extensions, output_item)?,
+        };
+        if let Some(&index) = grouping_positions.get(&expression_key(&expression)) {
+            output_mapping.push(index as i32);
+            continue;
+        }
+        if let Some(measure) = function.and_then(FunctionExpression::into_measure) {
             output_mapping.push(grouping_expressions.len() as i32 + measures.len() as i32);
             measures.push(measure);
             continue;
         }
 
-        let expression = Expression::parse_pair(extensions, output_item)?;
-        match grouping_positions.get(&expression_key(&expression)) {
-            Some(&index) => output_mapping.push(index as i32),
-            None => {
-                return Err(MessageParseError::invalid(
-                    "AggregateRel",
-                    span,
-                    "output expression is not an aggregate measure and does not match any grouping expression",
-                ));
-            }
-        }
+        return Err(MessageParseError::invalid(
+            "AggregateRel",
+            span,
+            "output expression is not an aggregate measure and does not match any grouping expression",
+        ));
     }
 
     Ok((measures, output_mapping))
@@ -888,13 +888,13 @@ impl ScopedParsePair for SortField {
         assert_eq!(pair.as_rule(), Self::rule());
         let mut iter = RuleIter::from(pair.into_inner());
         let expression_pair = iter.pop(Rule::expression);
-        let expression = Expression::parse_pair(extensions, expression_pair)?;
         let direction_pair = iter.pop(Rule::sort_direction);
+        iter.done();
+        let expression = Expression::parse_pair(extensions, expression_pair)?;
         let direction = sort_direction_from_str(
             direction_pair.as_str().trim_start_matches('&'),
             direction_pair.as_span(),
         )?;
-        iter.done();
         Ok(SortField {
             expr: Some(expression),
             // TODO: Add support for SortKind::ComparisonFunctionReference
