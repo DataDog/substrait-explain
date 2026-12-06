@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1](https://github.com/DataDog/substrait-explain/compare/v0.9.0...v0.9.1) - 2026-12-06
+
+### Bug Fixes
+
+- parse clustered sort directions ([#216](https://github.com/DataDog/substrait-explain/pull/216))
+
+### Features
+
+- support window function expressions ([#217](https://github.com/DataDog/substrait-explain/pull/217))
+
 ## [0.9.0](https://github.com/DataDog/substrait-explain/compare/v0.8.0...v0.9.0) - 2026-08-17
 
 ### Features
