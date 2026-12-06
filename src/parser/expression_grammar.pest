@@ -156,14 +156,23 @@ argument_list = { "(" ~ (expression ~ (sp ~ "," ~ sp ~ expression)*)? ~ ")" }
 // - Optional URN Anchor, e.g. @1
 function_reference = { function_signature ~ sp ~ anchor? ~ sp ~ urn_anchor? }
 
-// Scalar function call:
-// - A function_reference
-// - Arguments `()` are required, e.g. (1, 2, 3)
-// - Required output type annotation after closing paren, e.g. :i64
-//   (unambiguous because function_signature is atomic and ends before the opening paren)
-function_call = {
-    function_reference ~ sp ~ argument_list ~ ":" ~ sp ~ type
-}
+// A shared call head, expanded into its parent's pairs.
+function_head = _{ function_reference ~ sp ~ argument_list }
+// Plain calls are also parsed directly by the scalar-call adapter.
+function_call = { function_head ~ ":" ~ sp ~ type }
+// Parse arguments once; the output type applies to the whole expression.
+function_expression = { function_head ~ (whitespace+ ~ window_clause)? ~ ":" ~ sp ~ type }
+window_clause = { "over" ~ sp ~ "(" ~ sp ~ (window_attribute ~ (sp ~ "," ~ sp ~ window_attribute)* ~ (sp ~ ",")?)? ~ sp ~ ")" }
+window_attribute = { window_partition | window_order | window_rows | window_range | window_phase | window_invocation }
+window_partition = { "partition" ~ sp ~ "=" ~ sp ~ "[" ~ sp ~ (expression ~ (sp ~ "," ~ sp ~ expression)* ~ (sp ~ ",")?)? ~ sp ~ "]" }
+window_order = { "order" ~ sp ~ "=" ~ sp ~ "[" ~ sp ~ (sort_field ~ (sp ~ "," ~ sp ~ sort_field)* ~ (sp ~ ",")?)? ~ sp ~ "]" }
+window_rows = { "rows" ~ sp ~ "=" ~ sp ~ window_frame }
+window_range = { "range" ~ sp ~ "=" ~ sp ~ window_frame }
+window_frame = { "(" ~ sp ~ window_bound ~ sp ~ "," ~ sp ~ window_bound ~ sp ~ ")" }
+window_phase = { "phase" ~ sp ~ "=" ~ sp ~ enum_value }
+window_invocation = { "invocation" ~ sp ~ "=" ~ sp ~ enum_value }
+window_bound = { integer | enum_value | window_unbounded }
+window_unbounded = { "_" }
 
 if_clause = {
     expression ~ sp ~ "->" ~ sp ~ expression
@@ -190,7 +199,7 @@ cast_expression = { "(" ~ sp ~ expression ~ sp ~ ")" ~ sp ~ "::" ~ sp ~ cast_fai
 // Top-level Expression Rule
 // Order matters for PEGs: Since an identifier can be a function call, we put that first.
 // cast_expression must come before expression_literal/function_call since it starts with "("
-expression = { if_then | cast_expression | function_call | reference | expression_literal }
+expression = { if_then | cast_expression | function_expression | reference | expression_literal }
 
 // == Extensions ==
 // These rules are for parsing extension declarations, by line.

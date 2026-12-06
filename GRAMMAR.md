@@ -462,7 +462,7 @@ Root[result]
 
 #### Syntax
 
-`expression := function_call / reference / expression_literal / cast_expression / if_then`
+`expression := window_function / function_call / reference / expression_literal / cast_expression / if_then`
 
 ### Examples
 
@@ -538,7 +538,10 @@ Root[result]
 
 #### Syntax
 
-`function_call := function_signature anchor? urn_anchor? "(" (expression ("," expression)*)? ")" ":" type`
+```text
+function_call := function_invocation ":" type
+function_invocation := function_signature anchor? urn_anchor? "(" (expression ("," expression)*)? ")"
+```
 
 where `function_signature` is the function base name with an optional colon-delimited type-signature suffix:
 
@@ -585,6 +588,99 @@ count():i64
 // Signature: resolves if "count:" is registered exactly once with
 // type signature "" (zero arguments)
 count:():i64
+```
+
+### Window Functions
+
+Substrait's [`Expression.WindowFunction`](https://github.com/substrait-io/substrait/blob/v0.63.0/proto/substrait/algebra.proto#L1161-L1294)
+is represented as a call followed by `over (...)`, with the output type at the
+end of the whole expression. Canonical output stays inline.
+
+```text
+window_function := function_invocation "over" "(" (window_attribute ("," window_attribute)* ","?)? ")" ":" type
+window_attribute := "partition" "=" "[" (expression ("," expression)* ","?)? "]"
+                  / "order" "=" "[" (sort_field ("," sort_field)* ","?)? "]"
+                  / ("rows" / "range") "=" "(" window_bound "," window_bound ")"
+                  / "phase" "=" aggregation_phase
+                  / "invocation" "=" aggregation_invocation
+aggregation_phase := "&Unspecified" / "&InitialToIntermediate"
+                   / "&IntermediateToIntermediate" / "&InitialToResult"
+                   / "&IntermediateToResult"
+aggregation_invocation := "&Unspecified" / "&All" / "&Distinct"
+window_bound := integer / "_" / "&Current" / "&Unbounded" / "&CurrentRow"
+```
+
+Require whitespace before `over`; spaces around `=` and before `(` are allowed.
+Attributes may appear in any order but may not repeat. Square brackets denote
+variable-length lists; sort fields and frame bounds are fixed-size two-tuples.
+Lists and the `over` argument list accept an optional trailing comma; the
+fixed-size tuples do not. Canonical output omits trailing commas and empty lists,
+and orders attributes as partition, order, frame, phase, invocation.
+
+- `partition` groups records by the listed expressions. Omission means one
+  partition over the whole input.
+- `order` is a list of `(expression, &Direction)` sort fields using the same
+  directions as a Sort relation. Comparison-function sorts are unsupported.
+- `rows` or `range` supplies the bounds type and both inclusive bounds together.
+  Negative integers mean preceding, positive integers mean following, `&Current`
+  means the current row, and `_` means explicitly unbounded. Zero is accepted but
+  canonically written as `&Current`; `&Unbounded` and `&CurrentRow` are aliases.
+  The magnitude of an integer offset must fit in a positive signed 64-bit
+  integer.
+- `phase` is required and always printed. `&Unspecified` preserves a source value
+  whose phase was unspecified, without assuming `&InitialToResult`.
+- `invocation` defaults to `&All`, which is omitted canonically. `&Distinct` and
+  `&Unspecified` are printed explicitly to preserve the source value.
+
+Only `rows` and `range` specify frames. Omitting the frame is equivalent to
+`rows=(_, _)`. Both `rows=(_, _)` and `range=(_, _)` are omitted from canonical
+output when both bounds are unbounded (explicitly or by omission). Either frame
+is printed when at least one endpoint is bounded. Absent protobuf bounds are
+normalized to unbounded endpoints:
+Substrait defaults a missing lower bound to the partition start and a missing
+upper bound to the partition end. This preserves semantics rather than exact
+protobuf field presence or the frame type for a whole-partition window.
+Parsing a window without a frame attribute reconstructs an unbounded ROWS frame.
+
+A protobuf `BOUNDS_TYPE_UNSPECIFIED` is accepted only when both bounds are
+unbounded (explicitly or by omission), and is formatted with no frame attribute.
+Parsing that text reconstructs an unbounded ROWS frame.
+Unspecified frame types with any bounded endpoint produce a formatting error:
+the formatter cannot choose ROWS or RANGE without inventing semantics. Unknown
+frame types, bounds without a kind, and preceding/following bounds with zero or
+negative protobuf offsets also produce formatting errors. Formatting accumulates
+these errors and continues producing best-effort output with error tokens.
+
+As with scalar and aggregate calls, parsing currently accepts only value
+arguments without function options. Formatting uses the shared function-call
+formatter for arguments and options and ignores deprecated `args`, without
+additional diagnostics. Calls with type or enum arguments or function options
+cannot currently roundtrip through the text parser.
+
+```rust
+# use substrait_explain::{Parser, format};
+# let text = r#"
+=== Extensions
+URNs:
+  @  1: extension:io.substrait:functions_aggregate_generic
+Functions:
+  ##  7 @  1: count:
+
+=== Plan
+Root[total]
+  Project[count() over (phase=&InitialToResult):i64]
+    Read[events => id:i64]
+# "#;
+# let plan = Parser::parse(text).unwrap();
+# let (actual, errors) = format(&plan);
+# assert!(errors.is_empty(), "{errors:?}");
+# assert_eq!(actual.trim(), text.trim());
+```
+
+A partitioned running total, for example, can be written as:
+
+```text
+sum($1) over (partition=[$0], order=[($2, &AscNullsLast)], rows=(_, &Current), phase=&InitialToResult):i64
 ```
 
 ### Cast Expressions
