@@ -625,21 +625,26 @@ and orders attributes as partition, order, frame, phase, invocation.
   Negative integers mean preceding, positive integers mean following, `&Current`
   means the current row, and `_` means explicitly unbounded. Zero is accepted but
   canonically written as `&Current`; `&Unbounded` and `&CurrentRow` are aliases.
-  A `range` frame requires exactly one order field. The magnitude of an
-  integer offset must fit in a positive signed 64-bit integer.
+  The magnitude of an integer offset must fit in a positive signed 64-bit
+  integer.
 - `phase` is required and always printed. `&Unspecified` preserves a source value
   whose phase was unspecified, without assuming `&InitialToResult`.
 - `invocation` defaults to `&All`, which is omitted canonically. `&Distinct` and
   `&Unspecified` are printed explicitly to preserve the source value.
 
 Only `rows` and `range` specify frames. Omitting the frame is equivalent to
-`rows=(_, _)`; canonical output always includes a frame. Absent protobuf bounds
-are normalized to unbounded endpoints, following Substrait's default of the
-partition start for a missing lower bound and the partition end for a missing
-upper bound. This preserves semantics rather than exact protobuf field presence.
+`rows=(_, _)`. Both `rows=(_, _)` and `range=(_, _)` are omitted from canonical
+output when both bounds are unbounded (explicitly or by omission). Either frame
+is printed when at least one endpoint is bounded. Absent protobuf bounds are
+normalized to unbounded endpoints:
+Substrait defaults a missing lower bound to the partition start and a missing
+upper bound to the partition end. This preserves semantics rather than exact
+protobuf field presence or the frame type for a whole-partition window.
+Parsing a window without a frame attribute reconstructs an unbounded ROWS frame.
 
 A protobuf `BOUNDS_TYPE_UNSPECIFIED` is accepted only when both bounds are
-unbounded (explicitly or by omission), and is formatted as `rows=(_, _)`.
+unbounded (explicitly or by omission), and is formatted with no frame attribute.
+Parsing that text reconstructs an unbounded ROWS frame.
 Unspecified frame types with any bounded endpoint produce a formatting error:
 the formatter cannot choose ROWS or RANGE without inventing semantics. Unknown
 frame types, bounds without a kind, and preceding/following bounds with zero or
@@ -663,7 +668,7 @@ Functions:
 
 === Plan
 Root[total]
-  Project[count() over (rows=(_, _), phase=&InitialToResult):i64]
+  Project[count() over (phase=&InitialToResult):i64]
     Read[events => id:i64]
 # "#;
 # let plan = Parser::parse(text).unwrap();

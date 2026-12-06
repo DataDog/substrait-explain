@@ -752,12 +752,7 @@ impl Textify for WindowFunction {
         let upper = WindowBound(self.upper_bound.as_ref());
         let frame = match BoundsType::try_from(self.bounds_type) {
             Ok(BoundsType::Rows) => Ok("rows"),
-            Ok(BoundsType::Range) if self.sorts.len() == 1 => Ok("range"),
-            Ok(BoundsType::Range) => Err(PlanError::invalid(
-                Self::name(),
-                Some("sorts"),
-                "RANGE frame requires exactly one order field",
-            )),
+            Ok(BoundsType::Range) => Ok("range"),
             Ok(BoundsType::Unspecified) if lower.is_unbounded() && upper.is_unbounded() => {
                 Ok("rows")
             }
@@ -772,14 +767,18 @@ impl Textify for WindowFunction {
                 format!("Unknown WindowFunction.bounds_type: {}", self.bounds_type),
             )),
         };
-        write!(w, "{separator}")?;
-        match frame {
-            Ok(name) => write!(w, "{name}")?,
-            Err(error) => write!(w, "{}", ctx.failure(error))?,
+        let omit_frame = frame.is_ok() && lower.is_unbounded() && upper.is_unbounded();
+        if !omit_frame {
+            write!(w, "{separator}")?;
+            match frame {
+                Ok(name) => write!(w, "{name}")?,
+                Err(error) => write!(w, "{}", ctx.failure(error))?,
+            }
+            write!(w, "=({}, {})", ctx.display(&lower), ctx.display(&upper))?;
+            separator = ", ";
         }
-        write!(w, "=({}, {}), ", ctx.display(&lower), ctx.display(&upper))?;
         let phase = decode_enum_field::<AggregationPhase>(self.phase, Self::name(), "phase");
-        write!(w, "phase={}", ctx.display(&phase))?;
+        write!(w, "{separator}phase={}", ctx.display(&phase))?;
         if self.invocation != AggregationInvocation::All as i32 {
             let invocation = decode_enum_field::<AggregationInvocation>(
                 self.invocation,
@@ -1221,12 +1220,6 @@ mod tests {
                 current,
                 "requires both bounds to be unbounded",
                 "count() over (!{WindowFunction}=(&Current, _), phase=&Unspecified, invocation=&Unspecified):i64",
-            ),
-            (
-                BoundsType::Range as i32,
-                None,
-                "RANGE frame requires exactly one order field",
-                "count() over (!{WindowFunction}=(_, _), phase=&Unspecified, invocation=&Unspecified):i64",
             ),
             (
                 42,

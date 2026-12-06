@@ -1153,16 +1153,6 @@ impl ScopedParsePair for WindowAttributes {
                 "Missing required phase attribute",
             ));
         }
-        if let Some(frame) = &attributes.frame
-            && frame.bounds_type == BoundsType::Range
-            && attributes.order.as_ref().map_or(0, Vec::len) != 1
-        {
-            return Err(MessageParseError::invalid(
-                Self::message(),
-                clause_span,
-                "range requires exactly one order field",
-            ));
-        }
         Ok(attributes)
     }
 }

@@ -59,7 +59,7 @@ Functions:
 
 === Plan
 Root[total]
-  Project[count() over (rows=(_, _), phase=&InitialToResult):i64]
+  Project[count() over (phase=&InitialToResult):i64]
     Read[events => id:i64]
 "#;
     common::roundtrip_plan(text);
@@ -95,6 +95,32 @@ Root[category, running_total]
     Read[events => category:string, amount:i64, timestamp:i64]
 "#;
     common::roundtrip_plan(text);
+}
+
+#[test]
+fn range_frames_roundtrip_with_any_order_field_count() {
+    for (order, expected_fields) in [
+        ("", 0),
+        ("order=[($0, &AscNullsFirst)], ", 1),
+        ("order=[($0, &AscNullsFirst), ($0, &DescNullsLast)], ", 2),
+    ] {
+        for bounds in ["(_, _)", "(_, &Current)", "(-3, 2)"] {
+            let text = plan_text(&format!(
+                "count($0) over ({order}range={bounds}, phase=&InitialToResult):i64"
+            ));
+            let canonical = if bounds == "(_, _)" {
+                plan_text(&format!(
+                    "count($0) over ({order}phase=&InitialToResult):i64"
+                ))
+            } else {
+                text.clone()
+            };
+            common::assert_roundtrip_canonical(&canonical, &text);
+            let parsed = Parser::parse(&text).unwrap();
+            assert_eq!(window(&parsed).bounds_type, BoundsType::Range as i32);
+            assert_eq!(window(&parsed).sorts.len(), expected_fields);
+        }
+    }
 }
 
 #[test]
@@ -162,7 +188,7 @@ fn phase_and_sort_direction_variants_roundtrip() {
             "DescNullsLast",
         ] {
             common::roundtrip_plan(&plan_text(&format!(
-                "count($0) over (order=[($0, &{direction})], rows=(_, _), phase=&{phase}):i64"
+                "count($0) over (order=[($0, &{direction})], phase=&{phase}):i64"
             )));
         }
     }
@@ -170,10 +196,26 @@ fn phase_and_sort_direction_variants_roundtrip() {
 
 #[test]
 fn defaults_absent_bounds_and_attribute_order() {
-    let canonical = plan_text("count() over (rows=(_, _), phase=&Unspecified):i64");
+    let canonical = plan_text("count() over (phase=&Unspecified):i64");
     let without_frame =
         plan_text("count() over (phase=&Unspecified, invocation=&All, partition=[], order=[]):i64");
     common::assert_roundtrip_canonical(&canonical, &without_frame);
+    common::assert_roundtrip_canonical(
+        &canonical,
+        &plan_text("count() over (rows=(_, _), phase=&Unspecified):i64"),
+    );
+    common::assert_roundtrip_canonical(
+        &canonical,
+        &plan_text("count() over (range=(_, _), phase=&Unspecified):i64"),
+    );
+    common::assert_roundtrip_canonical(
+        &plan_text(
+            "count() over (partition=[$0], order=[($0, &AscNullsFirst)], phase=&InitialToResult, invocation=&Distinct):i64",
+        ),
+        &plan_text(
+            "count() over (partition=[$0], order=[($0, &AscNullsFirst)], rows=(_, _), phase=&InitialToResult, invocation=&Distinct):i64",
+        ),
+    );
     let parsed = Parser::parse(&without_frame).unwrap();
     let unbounded = Some(bound(bound::Kind::Unbounded(bound::Unbounded {})));
     assert_eq!(window(&parsed).bounds_type, BoundsType::Rows as i32);
@@ -184,7 +226,7 @@ fn defaults_absent_bounds_and_attribute_order() {
         AggregationInvocation::All as i32
     );
     common::roundtrip_plan(&plan_text(
-        "count() over (rows=(_, _), phase=&Unspecified, invocation=&Unspecified):i64",
+        "count() over (phase=&Unspecified, invocation=&Unspecified):i64",
     ));
     common::assert_roundtrip_canonical(
         &plan_text("count() over (rows=(_, &Current), phase=&InitialToResult):i64"),
@@ -208,7 +250,7 @@ fn whitespace_aliases_and_trailing_commas() {
     );
     for expression in [
         "count()over(phase=&InitialToResult):i64",
-        "count():i64 over (rows=(_, _), phase=&InitialToResult)",
+        "count():i64 over (phase=&InitialToResult)",
         "count() over (partition=[$0,,], phase=&InitialToResult):i64",
         "count() over (rows=(-3, 2,), phase=&InitialToResult):i64",
     ] {
@@ -222,7 +264,7 @@ fn whitespace_aliases_and_trailing_commas() {
 #[test]
 fn valid_protobuf_frames_normalize_absent_bounds() {
     let template = Parser::parse(&plan_text(
-        "count() over (order=[($0, &AscNullsFirst)], rows=(_, _), phase=&InitialToResult):i64",
+        "count() over (order=[($0, &AscNullsFirst)], phase=&InitialToResult):i64",
     ))
     .unwrap();
     let unbounded = Some(bound(bound::Kind::Unbounded(bound::Unbounded {})));
@@ -250,6 +292,9 @@ fn valid_protobuf_frames_normalize_absent_bounds() {
                 let mut expected = source.clone();
                 expected.lower_bound = lower.or(unbounded);
                 expected.upper_bound = upper.or(unbounded);
+                if expected.lower_bound == unbounded && expected.upper_bound == unbounded {
+                    expected.bounds_type = BoundsType::Rows as i32;
+                }
                 let (text, errors) = format(&original);
                 assert!(errors.is_empty(), "{errors:?}");
                 let reparsed = Parser::parse(&text).unwrap();
@@ -262,7 +307,7 @@ fn valid_protobuf_frames_normalize_absent_bounds() {
 
 #[test]
 fn unspecified_frames_only_allow_unbounded_endpoints() {
-    let canonical = plan_text("count() over (rows=(_, _), phase=&InitialToResult):i64");
+    let canonical = plan_text("count() over (phase=&InitialToResult):i64");
     let template = Parser::parse(&canonical).unwrap();
     let unbounded = Some(bound(bound::Kind::Unbounded(bound::Unbounded {})));
     let endpoints = [
@@ -305,9 +350,9 @@ fn unspecified_frames_only_allow_unbounded_endpoints() {
 #[test]
 fn nested_and_deeply_nested_calls_with_window_roundtrip() {
     common::roundtrip_plan(&plan_text(
-        "count(count() over (rows=(_, _), phase=&InitialToResult):i64):i64, (count() over (rows=(_, _), phase=&Unspecified):i64)::?i64?",
+        "count(count() over (phase=&InitialToResult):i64):i64, (count() over (phase=&Unspecified):i64)::?i64?",
     ));
-    let mut expression = "count() over (rows=(_, _), phase=&InitialToResult):i64".to_owned();
+    let mut expression = "count() over (phase=&InitialToResult):i64".to_owned();
     for _ in 0..20 {
         expression = format!("count({expression}):i64");
     }
@@ -352,14 +397,6 @@ fn invalid_window_input_reports_contextual_errors() {
             "phase=&InitialToResult, rows=(_, _), range=(_, _)",
             "Specify only one frame: rows or range",
         ),
-        (
-            "phase=&InitialToResult, range=(_, &Current)",
-            "range requires exactly one order field",
-        ),
-        (
-            "phase=&InitialToResult, range=(_, &Current), order=[($0, &AscNullsLast), ($0, &DescNullsFirst)]",
-            "range requires exactly one order field",
-        ),
     ] {
         let error = Parser::parse(&plan_text(&format!("count() over ({attributes}):i64")))
             .unwrap_err()
@@ -376,7 +413,7 @@ fn invalid_window_input_reports_contextual_errors() {
         "partition=[]",
     ] {
         let input = plan_text(&format!(
-            "count() over (rows=(_, _), phase=&InitialToResult, {attribute}, {attribute}):i64"
+            "count() over (phase=&InitialToResult, {attribute}, {attribute}):i64"
         ));
         let error = Parser::parse(&input).unwrap_err().to_string();
         let name = attribute.split('=').next().unwrap();
@@ -399,7 +436,7 @@ fn invalid_window_input_reports_contextual_errors() {
 #[test]
 fn window_in_aggregate_output_is_not_a_measure() {
     let text = format!(
-        "{EXTENSIONS}\n\n=== Plan\nRoot[total]\n  Aggregate[_ => count() over (rows=(_, _), phase=&InitialToResult):i64]\n    Read[events => id:i64]"
+        "{EXTENSIONS}\n\n=== Plan\nRoot[total]\n  Aggregate[_ => count() over (phase=&InitialToResult):i64]\n    Read[events => id:i64]"
     );
     let error = Parser::parse(&text).unwrap_err().to_string();
     assert!(
@@ -411,7 +448,7 @@ fn window_in_aggregate_output_is_not_a_measure() {
 #[test]
 fn window_in_aggregate_output_can_reference_a_grouping_expression() {
     let text = format!(
-        "{EXTENSIONS}\n\n=== Plan\nRoot[total]\n  Aggregate[count() over (rows=(_, _), phase=&InitialToResult):i64 => count() over (rows=(_, _), phase=&InitialToResult):i64]\n    Read[events => id:i64]"
+        "{EXTENSIONS}\n\n=== Plan\nRoot[total]\n  Aggregate[count() over (phase=&InitialToResult):i64 => count() over (phase=&InitialToResult):i64]\n    Read[events => id:i64]"
     );
     common::roundtrip_plan(&text);
 }
