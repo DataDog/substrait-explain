@@ -2,7 +2,7 @@ use pest::iterators::Pair;
 use substrait::proto::r#type::{Kind, Nullability, Parameter};
 use substrait::proto::{self, Type};
 
-use super::{ParsePair, Rule, ScopedParsePair, iter_pairs, unwrap_single_pair};
+use super::{ParsePair, Rule, RuleIter, ScopedParsePair, iter_pairs, unwrap_single_pair};
 use crate::extensions::SimpleExtensions;
 use crate::extensions::simple::{ExtensionKind, MissingReference};
 use crate::parser::MessageParseError;
@@ -103,80 +103,113 @@ impl ScopedParsePair for Parameter {
     }
 }
 
-fn parse_simple_type(pair: Pair<Rule>) -> Type {
+fn parse_type_variation(
+    extensions: &SimpleExtensions,
+    ty: &mut RuleIter<'_>,
+) -> Result<u32, MessageParseError> {
+    let Some(variation) = ty.try_pop(Rule::type_variation) else {
+        return Ok(0);
+    };
+    let span = variation.as_span();
+    let mut fields = iter_pairs(variation.into_inner());
+    let name = fields.try_pop(Rule::function_signature);
+    let anchor = fields
+        .try_pop(Rule::anchor)
+        .map(|pair| unwrap_single_pair(pair).as_str().parse::<u32>())
+        .transpose()
+        .map_err(|error| MessageParseError::invalid("TypeVariation", span, error))?;
+    fields.done();
+
+    match name {
+        Some(name) => get_and_validate_anchor(
+            extensions,
+            ExtensionKind::TypeVariation,
+            anchor,
+            name.as_str(),
+            span,
+        ),
+        None => Ok(anchor.unwrap_or(0)),
+    }
+}
+
+fn parse_simple_type(
+    extensions: &SimpleExtensions,
+    pair: Pair<Rule>,
+) -> Result<Type, MessageParseError> {
     assert_eq!(pair.as_rule(), Rule::simple_type);
     let mut iter = iter_pairs(pair.into_inner());
     let name = iter.pop(Rule::simple_type_name).as_str();
     let nullability = iter.parse_next::<Nullability>();
+    let type_variation_reference = parse_type_variation(extensions, &mut iter)?;
     iter.done();
 
     let kind = match name {
         "boolean" => Kind::Bool(proto::r#type::Boolean {
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
         }),
         "i64" => Kind::I64(proto::r#type::I64 {
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
         }),
         "i32" => Kind::I32(proto::r#type::I32 {
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
         }),
         "i16" => Kind::I16(proto::r#type::I16 {
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
         }),
         "i8" => Kind::I8(proto::r#type::I8 {
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
         }),
         "fp32" => Kind::Fp32(proto::r#type::Fp32 {
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
         }),
         "fp64" => Kind::Fp64(proto::r#type::Fp64 {
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
         }),
         "string" => Kind::String(proto::r#type::String {
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
         }),
         "binary" => Kind::Binary(proto::r#type::Binary {
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
         }),
         #[allow(deprecated)]
         "timestamp" => Kind::Timestamp(proto::r#type::Timestamp {
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
         }),
         #[allow(deprecated)]
         "timestamp_tz" => Kind::TimestampTz(proto::r#type::TimestampTz {
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
         }),
         "date" => Kind::Date(proto::r#type::Date {
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
         }),
         #[allow(deprecated)]
         "time" => Kind::Time(proto::r#type::Time {
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
         }),
         "interval_year" => Kind::IntervalYear(proto::r#type::IntervalYear {
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
         }),
         "uuid" => Kind::Uuid(proto::r#type::Uuid {
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
         }),
         _ => unreachable!("Type {} exists in parser but not implemented in code", name),
     };
-    Type { kind: Some(kind) }
+    Ok(Type { kind: Some(kind) })
 }
 
 fn parse_compound_type(
@@ -191,8 +224,8 @@ fn parse_compound_type(
         // Rule::struct_type => parse_struct_type(inner),
         Rule::precision_timestamp_tz_type
         | Rule::precision_timestamp_type
-        | Rule::precision_time_type => parse_precision_type(inner),
-        Rule::interval_day_type => parse_interval_day_type(inner),
+        | Rule::precision_time_type => parse_precision_type(extensions, inner),
+        Rule::interval_day_type => parse_interval_day_type(extensions, inner),
         _ => unimplemented!("{:?}", inner.as_rule()),
     }
 }
@@ -220,10 +253,14 @@ fn parse_precision(
     })
 }
 
-fn parse_precision_type(pair: Pair<Rule>) -> Result<Type, MessageParseError> {
+fn parse_precision_type(
+    extensions: &SimpleExtensions,
+    pair: Pair<Rule>,
+) -> Result<Type, MessageParseError> {
     let rule = pair.as_rule();
     let mut iter = iter_pairs(pair.into_inner());
     let nullability = iter.parse_next::<Nullability>();
+    let type_variation_reference = parse_type_variation(extensions, &mut iter)?;
     let precision_pair = iter.pop(Rule::integer);
     let precision = parse_precision(precision_pair, "precision time type")?;
     iter.done();
@@ -232,37 +269,41 @@ fn parse_precision_type(pair: Pair<Rule>) -> Result<Type, MessageParseError> {
             Kind::PrecisionTimestamp(proto::r#type::PrecisionTimestamp {
                 precision,
                 nullability: nullability.into(),
-                type_variation_reference: 0,
+                type_variation_reference,
             })
         }
         Rule::precision_timestamp_tz_type => {
             Kind::PrecisionTimestampTz(proto::r#type::PrecisionTimestampTz {
                 precision,
                 nullability: nullability.into(),
-                type_variation_reference: 0,
+                type_variation_reference,
             })
         }
         Rule::precision_time_type => Kind::PrecisionTime(proto::r#type::PrecisionTime {
             precision,
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
         }),
         _ => unreachable!("parse_precision_type called with rule {:?}", rule),
     };
     Ok(Type { kind: Some(kind) })
 }
 
-fn parse_interval_day_type(pair: Pair<Rule>) -> Result<Type, MessageParseError> {
+fn parse_interval_day_type(
+    extensions: &SimpleExtensions,
+    pair: Pair<Rule>,
+) -> Result<Type, MessageParseError> {
     assert_eq!(pair.as_rule(), Rule::interval_day_type);
     let mut iter = iter_pairs(pair.into_inner());
     let nullability = iter.parse_next::<Nullability>();
+    let type_variation_reference = parse_type_variation(extensions, &mut iter)?;
     let precision_pair = iter.pop(Rule::integer);
     let precision = parse_precision(precision_pair, "interval day type")?;
     iter.done();
     Ok(Type {
         kind: Some(Kind::IntervalDay(proto::r#type::IntervalDay {
             nullability: nullability.into(),
-            type_variation_reference: 0,
+            type_variation_reference,
             precision: Some(precision),
         })),
     })
@@ -275,6 +316,7 @@ fn parse_list_type(
     assert_eq!(pair.as_rule(), Rule::list_type);
     let mut iter = iter_pairs(pair.into_inner());
     let nullability = iter.parse_next::<Nullability>();
+    let type_variation_reference = parse_type_variation(extensions, &mut iter)?;
     let inner = iter.parse_next_scoped::<Type>(extensions)?;
     iter.done();
 
@@ -282,7 +324,7 @@ fn parse_list_type(
         kind: Some(Kind::List(Box::new(proto::r#type::List {
             nullability: nullability.into(),
             r#type: Some(Box::new(inner)),
-            type_variation_reference: 0,
+            type_variation_reference,
         }))),
     })
 }
@@ -320,6 +362,7 @@ fn parse_user_defined_type(
         .map(|n| unwrap_single_pair(n).as_str().parse::<u32>().unwrap());
 
     let nullability = iter.parse_next::<Nullability>();
+    let type_variation_reference = parse_type_variation(extensions, &mut iter)?;
     let parameters = match iter.try_pop(Rule::parameters) {
         Some(p) => parse_parameters(extensions, p)?,
         None => Vec::new(),
@@ -333,7 +376,7 @@ fn parse_user_defined_type(
             type_reference: anchor,
             nullability: nullability.into(),
             type_parameters: parameters,
-            type_variation_reference: 0,
+            type_variation_reference,
         })),
     })
 }
@@ -354,7 +397,7 @@ impl ScopedParsePair for Type {
         assert_eq!(pair.as_rule(), Rule::r#type);
         let inner = unwrap_single_pair(pair);
         match inner.as_rule() {
-            Rule::simple_type => Ok(parse_simple_type(inner)),
+            Rule::simple_type => parse_simple_type(extensions, inner),
             Rule::compound_type => parse_compound_type(extensions, inner),
             Rule::user_defined_type => parse_user_defined_type(extensions, inner),
             _ => unreachable!(
@@ -378,7 +421,7 @@ mod tests {
         let mut pairs = ExpressionParser::parse(Rule::simple_type, "i64").unwrap();
         let pair = pairs.next().unwrap();
         assert_eq!(pairs.next(), None);
-        let t = parse_simple_type(pair);
+        let t = parse_simple_type(&SimpleExtensions::default(), pair).unwrap();
         assert_eq!(
             t,
             Type {
@@ -392,7 +435,7 @@ mod tests {
         let mut pairs = ExpressionParser::parse(Rule::simple_type, "string?").unwrap();
         let pair = pairs.next().unwrap();
         assert_eq!(pairs.next(), None);
-        let t = parse_simple_type(pair);
+        let t = parse_simple_type(&SimpleExtensions::default(), pair).unwrap();
         assert_eq!(
             t,
             Type {
@@ -455,7 +498,7 @@ mod tests {
             let mut pairs = ExpressionParser::parse(Rule::interval_day_type, input).unwrap();
             let pair = pairs.next().unwrap();
             assert_eq!(pairs.next(), None);
-            let t = parse_interval_day_type(pair).unwrap();
+            let t = parse_interval_day_type(&SimpleExtensions::default(), pair).unwrap();
             assert_eq!(
                 t,
                 Type {
@@ -476,7 +519,10 @@ mod tests {
             let mut pairs = ExpressionParser::parse(Rule::interval_day_type, input).unwrap();
             let pair = pairs.next().unwrap();
             assert_eq!(pairs.next(), None);
-            assert!(parse_interval_day_type(pair).is_err(), "input: {input}");
+            assert!(
+                parse_interval_day_type(&SimpleExtensions::default(), pair).is_err(),
+                "input: {input}"
+            );
         }
     }
 

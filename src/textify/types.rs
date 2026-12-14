@@ -260,6 +260,13 @@ impl Textify for TypeVariation {
             // This is the default, this doesn't count as a type variation
             return Ok(());
         }
+        if let Err(error) = ctx
+            .extensions()
+            .find_by_anchor(ExtensionKind::TypeVariation, anchor)
+        {
+            ctx.push_error(error.into());
+            return write!(w, "[#{anchor}]");
+        }
         let name_and_anchor = NamedAnchor::lookup(ctx, ExtensionKind::TypeVariation, anchor);
 
         write!(
@@ -763,7 +770,7 @@ mod tests {
             })),
         };
         let (s, errs) = ctx.textify(&t);
-        assert_eq!(s, "boolean?[!{type_variation}#200]");
+        assert_eq!(s, "boolean?[#200]");
         let err = errs.first();
         let (&k, &a) = match err {
             FormatError::Lookup(MissingReference::MissingAnchor(k, a)) => (k, a),

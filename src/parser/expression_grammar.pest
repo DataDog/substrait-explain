@@ -76,6 +76,10 @@ parameters = { "<" ~ (parameter ~ ("," ~ sp ~ parameter)*)? ~ ">" }
 // Nullability - ? for nullable, nothing for non-nullable. And for unspecified, ⁉.
 nullability = { ("?" | "⁉")? }
 
+// A named variation may carry an anchor to disambiguate it. An anchor by
+// itself also preserves a reference when a plan is missing its declaration.
+type_variation = { "[" ~ (function_signature ~ anchor? | anchor | "0") ~ "]" }
+
 // -- Type Expressions --
 // See <https://substrait.io/types/type_classes/>. These must be lowercase.
 simple_type_name = {
@@ -102,7 +106,7 @@ simple_type_name = {
 
 // A simple native type expression, composed of a name and optional nullability.
 // Examples: i64, bool?, string
-simple_type = { simple_type_name ~ nullability }
+simple_type = { simple_type_name ~ nullability ~ type_variation? }
 
 // -- Compound Types --
 // 
@@ -111,7 +115,7 @@ simple_type = { simple_type_name ~ nullability }
 
 // A list type expression, composed of a list keyword and a type.
 // Example: list<i64>
-list_type = { ^"list" ~ nullability ~ "<" ~ type ~ ">" }
+list_type = { ^"list" ~ nullability ~ type_variation? ~ "<" ~ type ~ ">" }
 
 // A map type expression, composed of a map keyword and a key type and a value type.
 // Example: map<i64, string>
@@ -121,14 +125,14 @@ struct_type = { ^"struct" ~ nullability ~ parameters }
 
 // Precision timestamp types take an integer precision parameter.
 // Example: precisiontimestamp<9>, precisiontimestamptz?<6>
-precision_timestamp_tz_type = { ^"precisiontimestamptz" ~ nullability ~ "<" ~ integer ~ ">" }
-precision_timestamp_type    = { ^"precisiontimestamp"   ~ nullability ~ "<" ~ integer ~ ">" }
-precision_time_type         = { ^"precisiontime"        ~ nullability ~ "<" ~ integer ~ ">" }
+precision_timestamp_tz_type = { ^"precisiontimestamptz" ~ nullability ~ type_variation? ~ "<" ~ integer ~ ">" }
+precision_timestamp_type    = { ^"precisiontimestamp"   ~ nullability ~ type_variation? ~ "<" ~ integer ~ ">" }
+precision_time_type         = { ^"precisiontime"        ~ nullability ~ type_variation? ~ "<" ~ integer ~ ">" }
 
 // interval_day takes an integer sub-second precision parameter, like the
 // precision timestamp types above.
 // Example: interval_day<6>, interval_day?<9>
-interval_day_type = { ^"interval_day" ~ nullability ~ "<" ~ integer ~ ">" }
+interval_day_type = { ^"interval_day" ~ nullability ~ type_variation? ~ "<" ~ integer ~ ">" }
 
 // A compound type expression, composed of a name, optional parameters, and optional nullability.
 // Example: LIST?<fp64?>, MAP<i64, string>
@@ -140,7 +144,7 @@ compound_type = { list_type | map_type | struct_type | precision_timestamp_tz_ty
 // Anchor is required when the name is ambiguous across URNs; URN anchor is optional.
 // TODO: Do we need to support quoted names / special characters in type/function names?
 user_defined_type = {
-    "u!"? ~ identifier ~ anchor? ~ urn_anchor? ~ nullability ~ parameters?
+    "u!"? ~ identifier ~ anchor? ~ urn_anchor? ~ nullability ~ type_variation? ~ parameters?
 }
 
 // A type expression is a simple type, a compound type, or a user-defined type.
