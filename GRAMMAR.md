@@ -462,13 +462,33 @@ Root[result]
 
 #### Syntax
 
-`expression := window_function / function_call / reference / expression_literal / cast_expression / if_then`
+`expression := window_function / function_call / reference / expression_literal / cast_expression / if_then / in_list`
 
 ### Examples
 
 ```text
 add($3, 10):i64              // Simple function call with required output type
 add#10@2($3, 10):i64         // Function call with anchors and output type
+```
+
+### IN Lists
+
+`in_list(value, [option, ...])` represents `Expression.SingularOrList`.
+The value and each option are expressions. The option list may be empty.
+
+```text
+in_list := "in_list" "(" expression "," "[" (expression ("," expression)*)? "]" ")"
+```
+
+```rust
+# use substrait_explain::Parser;
+let plan = Parser::parse(r#"
+=== Plan
+Root[id]
+  Filter[in_list($0, [10, 20]) => $0]
+    Read[items => id:i64]
+"#).unwrap();
+# assert_eq!(plan.relations.len(), 1);
 ```
 
 ### Expression Literals
