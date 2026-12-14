@@ -128,7 +128,7 @@ fn parse_type_variation(
             name.as_str(),
             span,
         ),
-        None => Ok(0),
+        None => Ok(anchor.unwrap_or(0)),
     }
 }
 

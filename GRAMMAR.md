@@ -315,6 +315,9 @@ before its parameters. For example, `i64?[encoded]` and
 Include the anchor when the name is ambiguous. Omit the suffix or write `[0]`
 for the system-preferred variation.
 
+If a plan references an undeclared anchor, formatting reports it and retains
+the reference as `[#2]` so the value can round-trip for debugging.
+
 ### Simple Types
 
 Simple types are the basic Substrait types with optional nullability.

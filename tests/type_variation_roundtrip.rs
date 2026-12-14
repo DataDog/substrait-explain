@@ -1,6 +1,6 @@
 use substrait::proto::r#type::Kind;
 use substrait_explain::extensions::examples;
-use substrait_explain::{Parser, format_with_registry};
+use substrait_explain::{Parser, format, format_with_registry};
 
 mod common;
 
@@ -38,15 +38,23 @@ fn explicit_default_canonicalizes_to_no_variation() {
         "=== Plan\nRoot[x]\n  Read[items => x:i64]",
         "=== Plan\nRoot[x]\n  Read[items => x:i64[0]]",
     );
-    let Some(Kind::I64(ty)) = common::parse_type("i64[0]").kind else {
+    let Some(Kind::I64(ty)) = common::parse_type("i64[#0]").kind else {
         panic!("expected i64");
     };
     assert_eq!(ty.type_variation_reference, 0);
 }
 
 #[test]
-fn out_of_range_named_variation_returns_a_parse_error() {
-    let input =
-        format!("{EXTENSIONS}\n\n=== Plan\nRoot[x]\n  Read[items => x:i64[packed#4294967296]]");
-    assert!(Parser::parse(&input).is_err());
+fn missing_declaration_keeps_its_anchor_and_reports_a_warning() {
+    let input = "=== Plan\nRoot[x]\n  Read[items => x:i64[#17]]";
+    let plan = Parser::parse(input).unwrap();
+    let (rendered, warnings) = format(&plan);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(rendered.trim(), input);
+    assert_eq!(Parser::parse(&rendered).unwrap(), plan);
+}
+
+#[test]
+fn out_of_range_variation_returns_a_parse_error() {
+    assert!(Parser::parse("=== Plan\nRoot[x]\n  Read[items => x:i64[#4294967296]]").is_err());
 }
