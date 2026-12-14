@@ -238,7 +238,7 @@ and [arguments](#arguments).
   - String literals with type annotations for non-primitive types
   - Examples: `'2023-01-01':date`, `'2023-12-25T14:30:45.123':timestamp`, `'2023-01-01T12:00:00.123456789':precisiontimestamp<9>`, `'14:30:45.123456':precisiontime<6>`, `'5d 3s':interval_day<0>`
 
-All basic literal types (`integer`, `float`, `boolean`, and `string`) are supported, plus `date`, `time`, `timestamp`, `precisiontime`, `precisiontimestamp`, `precisiontimestamptz`, `interval_day`, and typed null literals. Other Substrait literal types (e.g., `interval_year`, `decimal`, `uuid`) are not yet implemented. The deprecated `timestamp_tz` literal is also not yet implemented; use `precisiontimestamptz<6>` instead.
+All basic literal types (`integer`, `float`, `boolean`, and `string`) are supported, plus `date`, `time`, `timestamp`, `precisiontime`, `precisiontimestamp`, `precisiontimestamptz`, `interval_day`, and typed null literals. Other Substrait literal types (e.g., `interval_year` and `uuid`) are not yet implemented. The deprecated `timestamp_tz` literal is also not yet implemented; use `precisiontimestamptz<6>` instead.
 
 #### `interval_day` Typed Literals
 
@@ -506,9 +506,13 @@ null:date?
 
 The supported non-primitive literal types are `date`, `time`, `timestamp`,
 `precisiontime`, `precisiontimestamp`, and `precisiontimestamptz`. Other
-Substrait literal types, including `interval_year`, `decimal`, and `uuid`, are
+Substrait literal types, including `interval_year` and `uuid`, are
 not yet implemented. The deprecated `timestamp_tz` literal is also not
 implemented; use `precisiontimestamptz<6>` instead.
+
+### Decimal Literals
+
+- `'-1.23':decimal<8, 2>` preserves the signed value, precision, and scale.
 
 ### Field References
 

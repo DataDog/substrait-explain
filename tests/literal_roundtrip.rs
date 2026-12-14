@@ -166,3 +166,26 @@ Root[statusq]
 "#;
     roundtrip_plan(plan);
 }
+
+#[test]
+fn decimal_literals_roundtrip() {
+    roundtrip_plan(
+        r#"
+=== Plan
+Root[result]
+  Project['-0.01':decimal?<6, 2>, '123':decimal<12, 0>]
+    Read[items => id:i64]
+"#,
+    );
+}
+
+#[test]
+fn decimal_literals_reject_unrepresentable_values() {
+    let plan = r#"
+=== Plan
+Root[result]
+  Project['1.234':decimal<6, 2>]
+    Read[items => id:i64]
+"#;
+    assert!(Parser::parse(plan).is_err());
+}

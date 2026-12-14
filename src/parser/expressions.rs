@@ -11,7 +11,7 @@ use substrait::proto::expression::field_reference::{ReferenceType, RootReference
 use substrait::proto::expression::if_then::IfClause;
 use substrait::proto::expression::literal::interval_day_to_second::PrecisionMode;
 use substrait::proto::expression::literal::{
-    IntervalDayToSecond, LiteralType, PrecisionTime as LitPrecisionTime,
+    Decimal, IntervalDayToSecond, LiteralType, PrecisionTime as LitPrecisionTime,
     PrecisionTimestamp as LitPrecisionTimestamp,
 };
 use substrait::proto::expression::window_function::{Bound, BoundsType, bound};
@@ -207,6 +207,22 @@ fn to_boolean_literal(value: Pair<Rule>, typ: Option<Type>) -> Result<Literal, M
     })
 }
 
+fn parse_unscaled_decimal(text: &str, scale: usize) -> Option<i128> {
+    let (sign, digits) = text
+        .strip_prefix('-')
+        .map_or(("", text), |digits| ("-", digits));
+    let (whole, fractional) = digits.split_once('.').unwrap_or((digits, ""));
+    if whole.is_empty()
+        || !whole.bytes().all(|byte| byte.is_ascii_digit())
+        || !fractional.bytes().all(|byte| byte.is_ascii_digit())
+        || fractional.len() > scale
+    {
+        return None;
+    }
+    let padding = "0".repeat(scale - fractional.len());
+    format!("{sign}{whole}{fractional}{padding}").parse().ok()
+}
+
 fn to_string_literal(value: Pair<Rule>, typ: Option<Type>) -> Result<Literal, MessageParseError> {
     assert_eq!(value.as_rule(), Rule::string_literal);
     let string_value = unescape_string(value.clone());
@@ -229,6 +245,25 @@ fn to_string_literal(value: Pair<Rule>, typ: Option<Type>) -> Result<Literal, Me
     };
 
     match &kind {
+        Kind::Decimal(ty) => {
+            let unscaled =
+                parse_unscaled_decimal(&string_value, ty.scale as usize).ok_or_else(|| {
+                    MessageParseError::invalid(
+                        "Decimal",
+                        value.as_span(),
+                        format!("expected a decimal representable at scale {}", ty.scale),
+                    )
+                })?;
+            Ok(Literal {
+                literal_type: Some(LiteralType::Decimal(Decimal {
+                    value: unscaled.to_le_bytes().to_vec(),
+                    precision: ty.precision,
+                    scale: ty.scale,
+                })),
+                nullable: ty.nullability != Nullability::Required as i32,
+                type_variation_reference: ty.type_variation_reference,
+            })
+        }
         Kind::Date(d) => {
             // Parse date in ISO 8601 format: YYYY-MM-DD
             let date_days = parse_date_to_days(&string_value, value.as_span())?;
