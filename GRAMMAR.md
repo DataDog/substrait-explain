@@ -295,7 +295,7 @@ The type syntax in this grammar follows the [standard Substrait type definition 
 All types follow this general pattern:
 
 ```text
-type := ("u!")? identifier anchor? urn_anchor? nullability? parameters?
+type := ("u!")? identifier anchor? urn_anchor? nullability? variation? parameters?
 ```
 
 Where:
@@ -306,6 +306,14 @@ Where:
 - **`nullability`**` := "?"` - Optional nullability indicator (defaults to non-nullable)
 - **`parameters`**` := "<" (param ("," param)*)? ">"` - Optional type parameters
 - **`param`**` := type / integer / name` - Type parameter (type, integer, or name)
+
+### Type Variations
+
+A type can include a declared variation after its nullability marker and
+before its parameters. For example, `i64?[encoded]` and
+`list[encoded#2]<i64>` refer to variations declared in `Type Variations`.
+Include the anchor when the name is ambiguous. Omit the suffix or write `[0]`
+for the system-preferred variation.
 
 ### Simple Types
 
@@ -424,7 +432,7 @@ User-defined types extend the standard Substrait UDT syntax to support anchors a
 
 #### Syntax
 
-`("u!")? identifier anchor? urn_anchor? nullability? parameters?`
+`("u!")? identifier anchor? urn_anchor? nullability? variation? parameters?`
 
 #### Key differences from standard Substrait
 
