@@ -166,3 +166,61 @@ Root[statusq]
 "#;
     roundtrip_plan(plan);
 }
+
+#[cfg(feature = "cli")]
+#[test]
+fn user_defined_literals_preserve_known_and_opaque_payloads() {
+    use substrait_explain::format;
+
+    for (json, expected) in [
+        (
+            r#"{"userDefined":{"typeReference":42,"value":{"@type":"type.googleapis.com/substrait.Expression.Literal.List","values":[{"i64":"7"}]}},"nullable":true}"#,
+            r#"\"i64\":\"7\""#,
+        ),
+        (
+            r#"{"userDefined":{"typeReference":42,"typeParameters":[{"integer":"8"}],"value":{"typeUrl":"type.googleapis.com/example.Opaque","value":"AAEC"}},"typeVariationReference":7}"#,
+            "AAEC",
+        ),
+        (
+            r#"{"userDefined":{"typeReference":42,"struct":{"fields":[{"string":"quote\u0027"}]}}}"#,
+            r"quote\'",
+        ),
+    ] {
+        let input = format!(
+            "=== Plan\nRoot[result]\n  Project[literal['{}']]\n    Read[items => id:i64]",
+            json.replace('\\', "\\\\"),
+        );
+        let plan = Parser::parse(&input).unwrap();
+        let (rendered, warnings) = format(&plan);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(rendered.contains(expected), "{rendered}");
+        assert_eq!(Parser::parse(&rendered).unwrap(), plan);
+    }
+}
+
+#[test]
+fn literal_json_rejects_non_user_defined_types() {
+    let input = r#"
+=== Plan
+Root[result]
+  Project[literal['{"i64":"7"}']]
+    Read[items => id:i64]
+"#;
+    assert!(Parser::parse(input).is_err());
+}
+
+#[cfg(not(feature = "cli"))]
+#[test]
+fn user_defined_json_literal_diagnoses_a_missing_cli_feature() {
+    let input = r#"
+=== Plan
+Root[result]
+  Project[literal['{"userDefined":{"typeReference":42}}']]
+    Read[items => id:i64]
+"#;
+    let error = Parser::parse(input).unwrap_err();
+    assert!(
+        error.to_string().contains("require the cli feature"),
+        "{error}"
+    );
+}
