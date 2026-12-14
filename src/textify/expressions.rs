@@ -19,6 +19,8 @@ use substrait::proto::{
 
 use super::{PlanError, Scope, Textify, Visibility};
 use crate::extensions::simple::ExtensionKind;
+#[cfg(feature = "cli")]
+use crate::json::render_literal_json;
 use crate::precision::SupportedPrecision;
 use crate::textify::types::{Name, NamedAnchor, OutputType, escaped};
 use crate::textify::values::{Value, decode_enum_field};
@@ -475,6 +477,21 @@ impl Textify for expr::Literal {
                 ))
             );
         };
+        #[cfg(feature = "cli")]
+        if let LiteralType::UserDefined(_) = lit {
+            return match render_literal_json(self) {
+                Ok(json) => write!(w, "literal['{}']", escaped(&json)),
+                Err(error) => write!(
+                    w,
+                    "{}",
+                    ctx.failure(PlanError::invalid(
+                        "UserDefined",
+                        None::<&str>,
+                        error.to_string()
+                    )),
+                ),
+            };
+        }
         write_literal_value(lit, ctx, w)?;
         let show_suffix = match ctx.options().literal_types {
             Visibility::Never => false,
