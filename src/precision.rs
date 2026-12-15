@@ -2,6 +2,25 @@
 
 use std::fmt;
 
+use substrait::proto::expression::literal::IntervalDayToSecond;
+use substrait::proto::expression::literal::interval_day_to_second::PrecisionMode;
+
+/// The precision and sub-second count of an `IntervalDayToSecond`, as stored.
+///
+/// The deprecated `microseconds` precision mode is normalized to precision 6,
+/// since that field is microseconds by definition. An unset `precision_mode`
+/// also means microseconds: that is Substrait's documented meaning for interval
+/// values recorded before `precision_mode` existed, and it matches the default
+/// the type textifier uses for `Type.IntervalDay` with no precision.
+pub(crate) fn interval_day_precision_units(interval: &IntervalDayToSecond) -> (i32, i64) {
+    #[allow(deprecated)]
+    match interval.precision_mode {
+        Some(PrecisionMode::Precision(p)) => (p, interval.subseconds),
+        Some(PrecisionMode::Microseconds(us)) => (6, us as i64),
+        None => (6, interval.subseconds),
+    }
+}
+
 /// A sub-second precision that names a unit: the decimal exponent Substrait
 /// stores, and the duration suffix that writes it.
 ///

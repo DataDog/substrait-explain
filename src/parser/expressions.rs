@@ -10,6 +10,7 @@ use substrait::proto::aggregate_rel::Measure;
 use substrait::proto::expression::field_reference::{ReferenceType, RootReference, RootType};
 use substrait::proto::expression::if_then::IfClause;
 use substrait::proto::expression::literal::interval_day_to_second::PrecisionMode;
+use substrait::proto::expression::literal::user_defined::TypeAnchorType;
 use substrait::proto::expression::literal::{
     IntervalDayToSecond, List as LiteralList, LiteralType, PrecisionTime as LitPrecisionTime,
     PrecisionTimestamp as LitPrecisionTimestamp,
@@ -20,7 +21,7 @@ use substrait::proto::expression::{
     WindowFunction, cast, reference_segment,
 };
 use substrait::proto::function_argument::ArgType;
-use substrait::proto::r#type::{Fp64, I64, Kind, Nullability};
+use substrait::proto::r#type::{self as ptype, Fp64, I64, Kind, Nullability};
 use substrait::proto::{
     AggregateFunction, AggregationPhase, Expression, FunctionArgument, FunctionOption, SortField,
     Type,
@@ -33,7 +34,7 @@ use super::{
 };
 use crate::extensions::SimpleExtensions;
 use crate::extensions::simple::{CompoundName, ExtensionKind};
-use crate::precision::SupportedPrecision;
+use crate::precision::{SupportedPrecision, interval_day_precision_units};
 
 /// A field index (e.g., parsed from "$0" -> 0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -704,6 +705,76 @@ fn interval_day_from_pair(
     Ok(interval)
 }
 
+#[allow(deprecated)]
+fn list_element_type(literal: &Literal) -> Option<Type> {
+    let nullability = if literal.nullable {
+        Nullability::Nullable
+    } else {
+        Nullability::Required
+    } as i32;
+    let type_variation_reference = literal.type_variation_reference;
+    macro_rules! kind {
+        ($name:ident $(, $field:ident: $value:expr)*) => {
+            Kind::$name(ptype::$name { nullability, type_variation_reference, $($field: $value,)* })
+        };
+    }
+
+    let kind = match literal.literal_type.as_ref()? {
+        LiteralType::Boolean(_) => Kind::Bool(ptype::Boolean {
+            nullability,
+            type_variation_reference,
+        }),
+        LiteralType::I8(_) => kind!(I8),
+        LiteralType::I16(_) => kind!(I16),
+        LiteralType::I32(_) => kind!(I32),
+        LiteralType::I64(_) => kind!(I64),
+        LiteralType::Fp32(_) => kind!(Fp32),
+        LiteralType::Fp64(_) => kind!(Fp64),
+        LiteralType::String(_) => kind!(String),
+        LiteralType::Date(_) => kind!(Date),
+        LiteralType::Time(_) => kind!(Time),
+        LiteralType::Timestamp(_) => kind!(Timestamp),
+        LiteralType::PrecisionTime(value) => kind!(PrecisionTime, precision: value.precision),
+        LiteralType::PrecisionTimestamp(value) => {
+            kind!(PrecisionTimestamp, precision: value.precision)
+        }
+        LiteralType::PrecisionTimestampTz(value) => {
+            kind!(PrecisionTimestampTz, precision: value.precision)
+        }
+        LiteralType::IntervalDayToSecond(value) => {
+            kind!(IntervalDay, precision: Some(interval_day_precision_units(value).0))
+        }
+        LiteralType::Decimal(value) => {
+            kind!(Decimal, precision: value.precision, scale: value.scale)
+        }
+        LiteralType::FixedChar(value) => {
+            kind!(FixedChar, length: value.chars().count().try_into().ok()?)
+        }
+        LiteralType::Null(ty) => return Some(ty.clone()),
+        LiteralType::EmptyList(ty) => Kind::List(Box::new(ty.clone())),
+        LiteralType::List(list) => Kind::List(Box::new(ptype::List {
+            // The nested literal has already checked that all its elements have this type.
+            r#type: match list.values.first() {
+                Some(value) => Some(Box::new(list_element_type(value)?)),
+                None => None,
+            },
+            nullability,
+            type_variation_reference,
+        })),
+        LiteralType::UserDefined(value) => match value.type_anchor_type.as_ref()? {
+            TypeAnchorType::TypeReference(reference) => {
+                kind!(UserDefined, type_reference: *reference, type_parameters: value.type_parameters.clone())
+            }
+            TypeAnchorType::TypeAliasReference(alias) => Kind::Alias(ptype::TypeAliasReference {
+                type_alias_reference: *alias,
+                nullability,
+            }),
+        },
+        _ => return None,
+    };
+    Some(Type { kind: Some(kind) })
+}
+
 fn to_list_literal(
     extensions: &SimpleExtensions,
     pair: Pair<Rule>,
@@ -716,9 +787,27 @@ fn to_list_literal(
         .next_back()
         .expect("list literal must include nullability");
     let nullable = Nullability::parse_pair(nullability) == Nullability::Nullable;
-    let values = fields
-        .map(|pair| Literal::parse_pair(extensions, pair))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut values = Vec::new();
+    let mut element_type = None;
+    for field in fields {
+        let element_span = field.as_span();
+        let value = Literal::parse_pair(extensions, field)?;
+        let value_type = list_element_type(&value).ok_or_else(|| {
+            MessageParseError::invalid("List", element_span, "cannot determine list element type")
+        })?;
+        match &element_type {
+            Some(expected) if expected != &value_type => {
+                return Err(MessageParseError::invalid(
+                    "List",
+                    element_span,
+                    "list elements must have the same Substrait type",
+                ));
+            }
+            None => element_type = Some(value_type),
+            _ => {}
+        }
+        values.push(value);
+    }
 
     let literal_type = match typ.and_then(|ty| ty.kind) {
         Some(Kind::List(list)) if values.is_empty() && !nullable => LiteralType::EmptyList(*list),

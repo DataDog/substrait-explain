@@ -513,7 +513,7 @@ implemented; use `precisiontimestamptz<6>` instead.
 
 ### List Literals
 
-- `[10, 20]?` is a nullable list. Elements keep their own literal types.
+- `[10, 20]?` is a nullable list. All elements must have the same Substrait type, including nullability. For example, `[1:i64?, null:i64?]` has nullable `i64` elements.
 - `[]:list?<i64>` carries the element type and nullability of a typed empty list.
 
 ### Field References
