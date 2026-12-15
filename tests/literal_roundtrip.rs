@@ -3,7 +3,10 @@
 mod common;
 
 use common::roundtrip_plan;
-use substrait_explain::Parser;
+use substrait::proto::expression::literal::{Decimal, LiteralType};
+use substrait::proto::expression::{Literal, RexType};
+use substrait::proto::{Plan, plan_rel, rel};
+use substrait_explain::{Parser, format};
 
 #[test]
 fn test_float_literal_roundtrip() {
@@ -165,4 +168,99 @@ Root[statusq]
       Read[events.logs => status:string?]
 "#;
     roundtrip_plan(plan);
+}
+
+fn decimal_plan(expression: &str) -> String {
+    format!("=== Plan\nRoot[result]\n  Project[{expression}]\n    Read[items => id:i64]")
+}
+
+fn project_decimal(plan: &mut Plan) -> &mut Decimal {
+    let Some(plan_rel::RelType::Root(root)) = &mut plan.relations[0].rel_type else {
+        panic!("expected Root");
+    };
+    let Some(rel::RelType::Project(project)) = &mut root.input.as_mut().unwrap().rel_type else {
+        panic!("expected Project");
+    };
+    let Some(RexType::Literal(Literal {
+        literal_type: Some(LiteralType::Decimal(decimal)),
+        ..
+    })) = &mut project.expressions[0].rex_type
+    else {
+        panic!("expected decimal literal");
+    };
+    decimal
+}
+
+#[test]
+fn decimal_literals_roundtrip() {
+    for expression in [
+        "'-0.01':decimal?<6, 2>",
+        "'123':decimal<12, 0>",
+        "'0.0':decimal<1, 1>",
+        "'99999999999999999999999999999999999999':decimal<38, 0>",
+        "'0.00000000000000000000000000000000000001':decimal<38, 38>",
+        "null:decimal?<8, 2>",
+    ] {
+        roundtrip_plan(&decimal_plan(expression));
+    }
+}
+
+#[test]
+fn decimal_literal_preserves_protobuf_payload() {
+    let mut plan = Parser::parse(&decimal_plan("'-12.3':decimal?<8, 3>")).unwrap();
+    assert_eq!(
+        *project_decimal(&mut plan),
+        Decimal {
+            value: (-12_300_i128).to_le_bytes().to_vec(),
+            precision: 8,
+            scale: 3,
+        }
+    );
+
+    let (rendered, errors) = format(&plan);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(rendered.trim(), decimal_plan("'-12.300':decimal?<8, 3>"));
+    assert_eq!(Parser::parse(&rendered).unwrap(), plan);
+}
+
+#[test]
+fn decimal_literals_reject_unrepresentable_values() {
+    for expression in [
+        "'1.234':decimal<6, 2>",
+        "'1.2.3':decimal<6, 2>",
+        "'170141183460469231731687303715884105728':decimal<38, 0>",
+    ] {
+        let error = Parser::parse(&decimal_plan(expression)).expect_err(expression);
+        assert!(
+            error.to_string().contains("representable at scale"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn decimal_literals_reject_invalid_precision_and_scale() {
+    for params in ["0, 0", "39, 2", "3, -1", "3, 4"] {
+        let plan = decimal_plan(&format!("'1':decimal<{params}>"));
+        let error = Parser::parse(&plan).expect_err(params);
+        assert!(
+            error.to_string().contains("precision must be 1 through 38"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn decimal_formatter_reports_invalid_value_bytes() {
+    let mut plan = Parser::parse(&decimal_plan("'1.23':decimal<8, 2>")).unwrap();
+    project_decimal(&mut plan).value.truncate(15);
+
+    let (_, errors) = format(&plan);
+    let [error] = errors.as_slice() else {
+        panic!("expected one formatting error, got {errors:?}");
+    };
+    assert!(
+        error.to_string().contains("expected 16 value bytes"),
+        "{error}"
+    );
 }

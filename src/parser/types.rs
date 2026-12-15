@@ -193,6 +193,7 @@ fn parse_compound_type(
         | Rule::precision_timestamp_type
         | Rule::precision_time_type => parse_precision_type(inner),
         Rule::interval_day_type => parse_interval_day_type(inner),
+        Rule::decimal_type => parse_decimal_type(inner),
         _ => unimplemented!("{:?}", inner.as_rule()),
     }
 }
@@ -264,6 +265,38 @@ fn parse_interval_day_type(pair: Pair<Rule>) -> Result<Type, MessageParseError> 
             nullability: nullability.into(),
             type_variation_reference: 0,
             precision: Some(precision),
+        })),
+    })
+}
+
+fn parse_decimal_type(pair: Pair<Rule>) -> Result<Type, MessageParseError> {
+    assert_eq!(pair.as_rule(), Rule::decimal_type);
+    let span = pair.as_span();
+    let mut fields = iter_pairs(pair.into_inner());
+    let nullability = fields.parse_next::<Nullability>();
+    let precision = fields.pop(Rule::integer).as_str().parse::<i32>();
+    let scale = fields.pop(Rule::integer).as_str().parse::<i32>();
+    fields.done();
+    let (Ok(precision), Ok(scale)) = (precision, scale) else {
+        return Err(MessageParseError::invalid(
+            "Decimal",
+            span,
+            "invalid precision or scale",
+        ));
+    };
+    if !(1..=38).contains(&precision) || !(0..=precision).contains(&scale) {
+        return Err(MessageParseError::invalid(
+            "Decimal",
+            span,
+            "precision must be 1 through 38 and scale must be 0 through precision",
+        ));
+    }
+    Ok(Type {
+        kind: Some(Kind::Decimal(proto::r#type::Decimal {
+            precision,
+            scale,
+            nullability: nullability.into(),
+            type_variation_reference: 0,
         })),
     })
 }
