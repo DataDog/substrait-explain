@@ -55,7 +55,8 @@ function_signature = @{ identifier ~ (":" ~ argument_signature?)? }
 // Field reference
 reference = { "$" ~ integer }
 // A Substrait literal expression. Its type may be inferred or explicitly ascribed.
-expression_literal = { (float | integer | boolean | string_literal | null) ~ (":" ~ sp ~ type)? }
+list_literal = { "[" ~ sp ~ (expression_literal ~ (sp ~ "," ~ sp ~ expression_literal)*)? ~ sp ~ "]" ~ nullability }
+expression_literal = { (float | integer | boolean | string_literal | null | list_literal) ~ (":" ~ sp ~ type)? }
 
 // -- Components for types and functions
 anchor     = { "#" ~ sp ~ integer }

@@ -478,8 +478,9 @@ therefore always has a type. The text format may infer the conventional type
 for a non-null scalar when its type ascription is omitted:
 
 ```text
-expression_literal := (float / integer / boolean / string) (":" type)?
+expression_literal := (float / integer / boolean / string / list_literal) (":" type)?
                     / "null" ":" type
+list_literal       := "[" (expression_literal ("," expression_literal)*)? "]" "?"?
 ```
 
 - An unannotated `integer` has type `i64`; an annotation can select another
@@ -509,6 +510,11 @@ The supported non-primitive literal types are `date`, `time`, `timestamp`,
 Substrait literal types, including `interval_year`, `decimal`, and `uuid`, are
 not yet implemented. The deprecated `timestamp_tz` literal is also not
 implemented; use `precisiontimestamptz<6>` instead.
+
+### List Literals
+
+- `[10, 20]?` is a nullable list. Elements keep their own literal types.
+- `[]:list?<i64>` carries the element type and nullability of a typed empty list.
 
 ### Field References
 
