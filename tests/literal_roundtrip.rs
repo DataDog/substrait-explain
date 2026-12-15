@@ -166,3 +166,26 @@ Root[statusq]
 "#;
     roundtrip_plan(plan);
 }
+
+#[test]
+fn fixed_char_literals_roundtrip() {
+    roundtrip_plan(
+        r#"
+=== Plan
+Root[result]
+  Project['é!':fixedchar<2>, 'a':fixedchar?<1>]
+    Read[items => id:i64]
+"#,
+    );
+}
+
+#[test]
+fn fixed_char_literals_reject_unrepresentable_values() {
+    let plan = r#"
+=== Plan
+Root[result]
+  Project['a':fixedchar<2>]
+    Read[items => id:i64]
+"#;
+    assert!(Parser::parse(plan).is_err());
+}

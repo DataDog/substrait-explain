@@ -510,6 +510,10 @@ Substrait literal types, including `interval_year`, `decimal`, and `uuid`, are
 not yet implemented. The deprecated `timestamp_tz` literal is also not
 implemented; use `precisiontimestamptz<6>` instead.
 
+### Fixed-Character Literals
+
+- `'é!':fixedchar<2>` counts Unicode characters for the fixed length.
+
 ### Field References
 
 Currently, only references to fields in the Relations' input are supported.

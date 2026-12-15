@@ -193,6 +193,7 @@ fn parse_compound_type(
         | Rule::precision_timestamp_type
         | Rule::precision_time_type => parse_precision_type(inner),
         Rule::interval_day_type => parse_interval_day_type(inner),
+        Rule::fixed_char_type => parse_fixed_char_type(inner),
         _ => unimplemented!("{:?}", inner.as_rule()),
     }
 }
@@ -264,6 +265,29 @@ fn parse_interval_day_type(pair: Pair<Rule>) -> Result<Type, MessageParseError> 
             nullability: nullability.into(),
             type_variation_reference: 0,
             precision: Some(precision),
+        })),
+    })
+}
+
+fn parse_fixed_char_type(pair: Pair<Rule>) -> Result<Type, MessageParseError> {
+    assert_eq!(pair.as_rule(), Rule::fixed_char_type);
+    let mut fields = iter_pairs(pair.into_inner());
+    let nullability = fields.parse_next::<Nullability>();
+    let length = fields.pop(Rule::integer);
+    let parsed = length.as_str().parse::<i32>().ok().filter(|n| *n > 0);
+    fields.done();
+    let length = parsed.ok_or_else(|| {
+        MessageParseError::invalid(
+            "FixedChar",
+            length.as_span(),
+            "length must be a positive i32",
+        )
+    })?;
+    Ok(Type {
+        kind: Some(Kind::FixedChar(proto::r#type::FixedChar {
+            length,
+            nullability: nullability.into(),
+            type_variation_reference: 0,
         })),
     })
 }

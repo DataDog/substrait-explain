@@ -347,7 +347,16 @@ fn write_literal_value<S: Scope, W: fmt::Write>(
             write_interval_day_to_second_literal(interval, ctx, w)
         }
         LiteralType::IntervalCompound(_) => unimplemented_literal("IntervalCompound", ctx, w),
-        LiteralType::FixedChar(_) => unimplemented_literal("FixedChar", ctx, w),
+        LiteralType::FixedChar(value) if value.is_empty() => write!(
+            w,
+            "{}",
+            ctx.failure(PlanError::invalid(
+                "FixedChar",
+                Some("literal"),
+                "expected at least one character"
+            )),
+        ),
+        LiteralType::FixedChar(value) => write!(w, "'{}'", escaped(value)),
         LiteralType::VarChar(_) => unimplemented_literal("VarChar", ctx, w),
         LiteralType::FixedBinary(_) => unimplemented_literal("FixedBinary", ctx, w),
         LiteralType::Decimal(_) => unimplemented_literal("Decimal", ctx, w),
@@ -409,6 +418,10 @@ fn write_literal_type_suffix<W: fmt::Write>(
         LiteralType::String(_) => ("string", None),
         LiteralType::Binary(_) => ("binary", None),
         LiteralType::Date(_) => ("date", None),
+        LiteralType::FixedChar(value) => {
+            let marker = if nullable { "?" } else { "" };
+            return write!(w, ":fixedchar{marker}<{}>", value.chars().count());
+        }
         #[allow(deprecated)]
         LiteralType::Time(_) => ("time", None),
         #[allow(deprecated)]
