@@ -6,7 +6,9 @@ use substrait_explain::{Parser, format};
 mod common;
 
 fn plan_text(expression: &str) -> String {
-    format!("=== Plan\nRoot[matched]\n  Project[{expression}]\n    Read[items => id:i64]")
+    format!(
+        "=== Plan\nRoot[matched]\n  Project[{expression}]\n    Read[items => id:i64, other_id:i64]"
+    )
 }
 
 fn in_list(plan: &mut Plan) -> &mut SingularOrList {
@@ -28,6 +30,17 @@ fn roundtrips_empty_singleton_and_nested_options() {
         "in_list($0, [])",
         "in_list($0, [10])",
         "in_list(in_list($0, [10, 20]), [false, in_list($0, [30])])",
+    ] {
+        common::roundtrip_plan(&plan_text(expression));
+    }
+}
+
+#[test]
+fn roundtrips_literal_value_with_literal_and_reference_options() {
+    for expression in [
+        "in_list(10, [10, 20])",
+        "in_list(10, [$0, $1])",
+        "in_list(10, [$0, 20])",
     ] {
         common::roundtrip_plan(&plan_text(expression));
     }
