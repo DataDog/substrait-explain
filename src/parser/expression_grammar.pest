@@ -196,10 +196,13 @@ cast_failure_behavior = { "?" | "!" }
 // (78:i32)::!i16     THROW_EXCEPTION
 cast_expression = { "(" ~ sp ~ expression ~ sp ~ ")" ~ sp ~ "::" ~ sp ~ cast_failure_behavior? ~ sp ~ type }
 
+// The scalar value and the ordered, variable-length option list are separate.
+in_list = { "in_list(" ~ sp ~ expression ~ sp ~ "," ~ sp ~ "[" ~ sp ~ (expression ~ (sp ~ "," ~ sp ~ expression)*)? ~ sp ~ "]" ~ sp ~ ")" }
+
 // Top-level Expression Rule
 // Order matters for PEGs: Since an identifier can be a function call, we put that first.
 // cast_expression must come before expression_literal/function_call since it starts with "("
-expression = { if_then | cast_expression | function_expression | reference | expression_literal }
+expression = { if_then | cast_expression | in_list | function_expression | reference | expression_literal }
 
 // == Extensions ==
 // These rules are for parsing extension declarations, by line.

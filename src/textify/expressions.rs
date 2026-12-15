@@ -943,14 +943,11 @@ impl Textify for RexType {
                     "SwitchExpression textification not implemented",
                 ))
             ),
-            RexType::SingularOrList(_s) => write!(
+            RexType::SingularOrList(list) => write!(
                 w,
-                "{}",
-                ctx.failure(PlanError::unimplemented(
-                    "RexType",
-                    Some("SingularOrList"),
-                    "SingularOrList textification not implemented",
-                ))
+                "in_list({}, [{}])",
+                ctx.expect(list.value.as_deref()),
+                ctx.separated(&list.options, ", "),
             ),
             RexType::MultiOrList(_m) => write!(
                 w,
