@@ -132,7 +132,8 @@ interval_day_type = { ^"interval_day" ~ nullability ~ "<" ~ integer ~ ">" }
 
 // A compound type expression, composed of a name, optional parameters, and optional nullability.
 // Example: LIST?<fp64?>, MAP<i64, string>
-compound_type = { list_type | map_type | struct_type | precision_timestamp_tz_type | precision_timestamp_type | precision_time_type | interval_day_type }
+fixed_char_type = { ^"fixedchar" ~ nullability ~ "<" ~ integer ~ ">" }
+compound_type = { list_type | map_type | struct_type | precision_timestamp_tz_type | precision_timestamp_type | precision_time_type | interval_day_type | fixed_char_type }
 
 // A user-defined type expression. The u! prefix is optional and ignored for lookup purposes;
 // both "json" and "u!json" resolve to the same extension.

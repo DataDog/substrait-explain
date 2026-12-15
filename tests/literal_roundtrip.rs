@@ -3,7 +3,10 @@
 mod common;
 
 use common::roundtrip_plan;
-use substrait_explain::Parser;
+use substrait::proto::expression::literal::LiteralType;
+use substrait::proto::expression::{Literal, RexType};
+use substrait::proto::{plan_rel, rel};
+use substrait_explain::{Parser, format};
 
 #[test]
 fn test_float_literal_roundtrip() {
@@ -165,4 +168,87 @@ Root[statusq]
       Read[events.logs => status:string?]
 "#;
     roundtrip_plan(plan);
+}
+
+fn fixed_char_plan(expression: &str) -> String {
+    format!("=== Plan\nRoot[result]\n  Project[{expression}]\n    Read[items => id:i64]")
+}
+
+#[test]
+fn fixed_char_literals_roundtrip() {
+    for expression in [
+        "'é!':fixedchar<2>",
+        "'a':fixedchar?<1>",
+        "'💡':fixedchar<1>",
+        "'a ':fixedchar<2>",
+        r"'a\'\\':fixedchar<3>",
+        "null:fixedchar?<2>",
+    ] {
+        roundtrip_plan(&fixed_char_plan(expression));
+    }
+}
+
+#[test]
+fn fixed_char_literals_reject_mismatched_lengths() {
+    for (expression, length) in [
+        ("'a':fixedchar<2>", 2),
+        ("'é!':fixedchar<3>", 3),
+        ("'abc':fixedchar<2>", 2),
+        ("'':fixedchar<1>", 1),
+    ] {
+        let error = Parser::parse(&fixed_char_plan(expression)).expect_err(expression);
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("expected {length} characters")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn fixed_char_types_reject_invalid_lengths() {
+    for length in ["0", "-1", "2147483648"] {
+        let plan = fixed_char_plan(&format!("'a':fixedchar<{length}>"));
+        let error = Parser::parse(&plan).expect_err(length);
+        assert!(
+            error.to_string().contains("length must be a positive i32"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn fixed_char_type_roundtrips_at_maximum_length() {
+    roundtrip_plan("=== Plan\nRoot[code]\n  Read[items => code:fixedchar<2147483647>]");
+}
+
+#[test]
+fn fixed_char_formatter_reports_empty_values() {
+    let mut plan = Parser::parse(&fixed_char_plan("'é!':fixedchar<2>")).unwrap();
+    let Some(plan_rel::RelType::Root(root)) = &mut plan.relations[0].rel_type else {
+        panic!("expected Root");
+    };
+    let Some(rel::RelType::Project(project)) = &mut root.input.as_mut().unwrap().rel_type else {
+        panic!("expected Project");
+    };
+    let Some(RexType::Literal(Literal {
+        literal_type: Some(LiteralType::FixedChar(value)),
+        ..
+    })) = &mut project.expressions[0].rex_type
+    else {
+        panic!("expected fixed-character literal");
+    };
+    value.clear();
+
+    let (_, errors) = format(&plan);
+    let [error] = errors.as_slice() else {
+        panic!("expected one formatting error, got {errors:?}");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("expected at least one character"),
+        "{error}"
+    );
 }

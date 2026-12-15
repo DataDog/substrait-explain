@@ -229,6 +229,20 @@ fn to_string_literal(value: Pair<Rule>, typ: Option<Type>) -> Result<Literal, Me
     };
 
     match &kind {
+        Kind::FixedChar(ty) => {
+            if string_value.chars().count() != ty.length as usize {
+                return Err(MessageParseError::invalid(
+                    "FixedChar",
+                    value.as_span(),
+                    format!("expected {} characters", ty.length),
+                ));
+            }
+            Ok(Literal {
+                literal_type: Some(LiteralType::FixedChar(string_value)),
+                nullable: ty.nullability != Nullability::Required as i32,
+                type_variation_reference: ty.type_variation_reference,
+            })
+        }
         Kind::Date(d) => {
             // Parse date in ISO 8601 format: YYYY-MM-DD
             let date_days = parse_date_to_days(&string_value, value.as_span())?;
