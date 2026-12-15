@@ -4,6 +4,7 @@ use chrono::{DateTime, NaiveDate, NaiveTime};
 use expr::RexType;
 use substrait::proto::aggregate_function::AggregationInvocation;
 use substrait::proto::expression::field_reference::{ReferenceType, RootReference, RootType};
+use substrait::proto::expression::literal::interval_day_to_second::PrecisionMode;
 use substrait::proto::expression::literal::{IntervalDayToSecond, LiteralType};
 use substrait::proto::expression::window_function::{Bound, BoundsType, bound};
 use substrait::proto::expression::{
@@ -19,7 +20,7 @@ use substrait::proto::{
 
 use super::{PlanError, Scope, Textify, Visibility};
 use crate::extensions::simple::ExtensionKind;
-use crate::precision::{SupportedPrecision, interval_day_precision_units};
+use crate::precision::SupportedPrecision;
 use crate::textify::types::{Name, NamedAnchor, OutputType, escaped};
 use crate::textify::values::{Value, decode_enum_field};
 
@@ -193,6 +194,22 @@ fn precision_time_to_string(value: i64, precision: i32) -> Result<String, Precis
 
     let format = format!("%H:%M:%S{}", fractional_spec(precision));
     Ok(time.format(&format).to_string())
+}
+
+/// The precision and sub-second count of an `IntervalDayToSecond`, as stored.
+///
+/// The deprecated `microseconds` precision mode is normalized to precision 6,
+/// since that field is microseconds by definition. An unset `precision_mode`
+/// also means microseconds: that is Substrait's documented meaning for interval
+/// values recorded before `precision_mode` existed, and it matches the default
+/// the type textifier uses for `Type.IntervalDay` with no precision.
+fn interval_day_precision_units(interval: &IntervalDayToSecond) -> (i32, i64) {
+    #[allow(deprecated)]
+    match interval.precision_mode {
+        Some(PrecisionMode::Precision(p)) => (p, interval.subseconds),
+        Some(PrecisionMode::Microseconds(us)) => (6, us as i64),
+        None => (6, interval.subseconds),
+    }
 }
 
 fn write_interval_day_to_second_literal<S: Scope, W: fmt::Write>(
@@ -1040,7 +1057,6 @@ impl Textify for AggregateFunction {
 
 #[cfg(test)]
 mod tests {
-    use substrait::proto::expression::literal::interval_day_to_second::PrecisionMode;
     use substrait::proto::expression::{cast, field_reference, if_then};
     use substrait::proto::sort_field::{SortDirection, SortKind};
     use substrait::proto::r#type::{Boolean, I16, I32, I64, Kind, Nullability, UserDefined};

@@ -197,7 +197,7 @@ fn lists_with_nullable_elements_roundtrip() {
 }
 
 #[test]
-fn list_literals_reject_mixed_element_types() {
+fn list_literals_preserve_mixed_element_types() {
     for expression in [
         "[1, 'x']",
         "[1:i32, 2]",
@@ -211,13 +211,7 @@ fn list_literals_reject_mixed_element_types() {
         "[[1], []]",
         "['1s':interval_day<0>, '2s':interval_day<3>]",
     ] {
-        let error = Parser::parse(&list_plan(expression)).expect_err(expression);
-        assert!(
-            error
-                .to_string()
-                .contains("list elements must have the same Substrait type"),
-            "{expression}: {error}"
-        );
+        roundtrip_plan(&list_plan(expression));
     }
 }
 
