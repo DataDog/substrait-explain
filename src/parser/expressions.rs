@@ -711,13 +711,14 @@ fn to_list_literal(
 ) -> Result<Literal, MessageParseError> {
     assert_eq!(pair.as_rule(), Rule::list_literal);
     let span = pair.as_span();
-    let mut fields = RuleIter::from(pair.into_inner());
-    let mut values = Vec::new();
-    while let Some(value) = fields.parse_if_next_scoped::<Literal>(extensions) {
-        values.push(value?);
-    }
-    let nullable = fields.parse_next::<Nullability>() == Nullability::Nullable;
-    fields.done();
+    let mut fields = pair.into_inner();
+    let nullability = fields
+        .next_back()
+        .expect("list literal must include nullability");
+    let nullable = Nullability::parse_pair(nullability) == Nullability::Nullable;
+    let values = fields
+        .map(|pair| Literal::parse_pair(extensions, pair))
+        .collect::<Result<Vec<_>, _>>()?;
 
     let literal_type = match typ.and_then(|ty| ty.kind) {
         Some(Kind::List(list)) if values.is_empty() && !nullable => LiteralType::EmptyList(*list),

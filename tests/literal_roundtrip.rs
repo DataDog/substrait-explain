@@ -178,3 +178,30 @@ Root[result]
 "#,
     );
 }
+
+#[test]
+fn list_literals_preserve_mixed_element_types() {
+    roundtrip_plan(
+        r#"
+=== Plan
+Root[result]
+  Project[[1, 'x']]
+    Read[items => id:i64]
+"#,
+    );
+}
+
+#[test]
+fn list_literals_report_invalid_element_ascriptions() {
+    for expression in ["[1:string]", "[1, [2:date]]"] {
+        let plan =
+            format!("=== Plan\nRoot[result]\n  Project[{expression}]\n    Read[items => id:i64]");
+        let error = Parser::parse(&plan).expect_err(expression);
+        assert!(
+            error
+                .to_string()
+                .contains("Invalid type for integer literal"),
+            "{error}"
+        );
+    }
+}
