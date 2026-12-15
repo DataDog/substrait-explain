@@ -12,8 +12,9 @@ use substrait::proto::expression::{
     reference_segment,
 };
 use substrait::proto::function_argument::ArgType;
+use substrait::proto::r#type::Kind;
 use substrait::proto::{
-    AggregateFunction, AggregationPhase, Expression, FunctionArgument, FunctionOption,
+    AggregateFunction, AggregationPhase, Expression, FunctionArgument, FunctionOption, Type,
     expression as expr,
 };
 
@@ -378,8 +379,8 @@ fn write_literal_value<S: Scope, W: fmt::Write>(
         LiteralType::TimestampTz(_) => unimplemented_literal("TimestampTz", ctx, w),
         LiteralType::Uuid(_) => unimplemented_literal("Uuid", ctx, w),
         LiteralType::Null(_) => write!(w, "null"),
-        LiteralType::List(_) => unimplemented_literal("List", ctx, w),
-        LiteralType::EmptyList(_) => unimplemented_literal("EmptyList", ctx, w),
+        LiteralType::List(list) => write!(w, "[{}]", ctx.separated(&list.values, ", ")),
+        LiteralType::EmptyList(_) => write!(w, "[]"),
         LiteralType::EmptyMap(_) => unimplemented_literal("EmptyMap", ctx, w),
         LiteralType::UserDefined(_) => unimplemented_literal("UserDefined", ctx, w),
     }
@@ -481,9 +482,16 @@ impl Textify for expr::Literal {
             Visibility::Always => true,
             Visibility::Required => self.nullable || !is_default_for_syntax(lit),
         };
-        if let LiteralType::Null(typ) = lit {
-            write!(w, ":{}", ctx.expect(Some(typ)))?;
-            return Ok(());
+        match lit {
+            LiteralType::Null(typ) => return write!(w, ":{}", ctx.display(typ)),
+            LiteralType::EmptyList(list) => {
+                let typ = Type {
+                    kind: Some(Kind::List(Box::new(list.clone()))),
+                };
+                return write!(w, ":{}", ctx.display(&typ));
+            }
+            LiteralType::List(_) if self.nullable => return write!(w, "?"),
+            _ => {}
         }
         if show_suffix {
             write_literal_type_suffix(lit, self.nullable, w)?;

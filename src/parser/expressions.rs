@@ -11,7 +11,7 @@ use substrait::proto::expression::field_reference::{ReferenceType, RootReference
 use substrait::proto::expression::if_then::IfClause;
 use substrait::proto::expression::literal::interval_day_to_second::PrecisionMode;
 use substrait::proto::expression::literal::{
-    IntervalDayToSecond, LiteralType, PrecisionTime as LitPrecisionTime,
+    IntervalDayToSecond, List as LiteralList, LiteralType, PrecisionTime as LitPrecisionTime,
     PrecisionTimestamp as LitPrecisionTimestamp,
 };
 use substrait::proto::expression::window_function::{Bound, BoundsType, bound};
@@ -704,6 +704,39 @@ fn interval_day_from_pair(
     Ok(interval)
 }
 
+fn to_list_literal(
+    extensions: &SimpleExtensions,
+    pair: Pair<Rule>,
+    typ: Option<Type>,
+) -> Result<Literal, MessageParseError> {
+    assert_eq!(pair.as_rule(), Rule::list_literal);
+    let span = pair.as_span();
+    let mut fields = RuleIter::from(pair.into_inner());
+    let mut values = Vec::new();
+    while let Some(value) = fields.parse_if_next_scoped::<Literal>(extensions) {
+        values.push(value?);
+    }
+    let nullable = fields.parse_next::<Nullability>() == Nullability::Nullable;
+    fields.done();
+
+    let literal_type = match typ.and_then(|ty| ty.kind) {
+        Some(Kind::List(list)) if values.is_empty() && !nullable => LiteralType::EmptyList(*list),
+        Some(_) => {
+            return Err(MessageParseError::invalid(
+                "List",
+                span,
+                "only an empty list accepts a list type ascription",
+            ));
+        }
+        None => LiteralType::List(LiteralList { values }),
+    };
+    Ok(Literal {
+        literal_type: Some(literal_type),
+        nullable,
+        type_variation_reference: 0,
+    })
+}
+
 impl ScopedParsePair for Literal {
     fn rule() -> Rule {
         Rule::expression_literal
@@ -732,6 +765,7 @@ impl ScopedParsePair for Literal {
             Rule::boolean => to_boolean_literal(value, typ),
             Rule::string_literal => to_string_literal(value, typ),
             Rule::null => to_null_literal(value, typ),
+            Rule::list_literal => to_list_literal(extensions, value, typ),
             _ => unreachable!("Literal unexpected rule: {:?}", value.as_rule()),
         }
     }
