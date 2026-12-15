@@ -306,6 +306,21 @@ fn write_interval_day_to_second_literal<S: Scope, W: fmt::Write>(
     write!(w, "'{}'", escaped(&duration))
 }
 
+fn write_fixed_char_value<S: Scope, W: fmt::Write>(value: &str, ctx: &S, w: &mut W) -> fmt::Result {
+    if value.is_empty() {
+        return write!(
+            w,
+            "{}",
+            ctx.failure(PlanError::invalid(
+                "FixedChar",
+                Some("literal"),
+                "expected at least one character",
+            )),
+        );
+    }
+    write!(w, "'{}'", escaped(value))
+}
+
 /// Write just the value portion of a literal, with no type suffix or
 /// nullability marker.
 ///
@@ -347,16 +362,7 @@ fn write_literal_value<S: Scope, W: fmt::Write>(
             write_interval_day_to_second_literal(interval, ctx, w)
         }
         LiteralType::IntervalCompound(_) => unimplemented_literal("IntervalCompound", ctx, w),
-        LiteralType::FixedChar(value) if value.is_empty() => write!(
-            w,
-            "{}",
-            ctx.failure(PlanError::invalid(
-                "FixedChar",
-                Some("literal"),
-                "expected at least one character"
-            )),
-        ),
-        LiteralType::FixedChar(value) => write!(w, "'{}'", escaped(value)),
+        LiteralType::FixedChar(value) => write_fixed_char_value(value, ctx, w),
         LiteralType::VarChar(_) => unimplemented_literal("VarChar", ctx, w),
         LiteralType::FixedBinary(_) => unimplemented_literal("FixedBinary", ctx, w),
         LiteralType::Decimal(_) => unimplemented_literal("Decimal", ctx, w),
