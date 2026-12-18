@@ -89,6 +89,11 @@ pub(crate) fn unwrap_single_pair(pair: Pair<Rule>) -> Pair<Rule> {
 
 /// Unescapes a quoted string literal, handling escape sequences.
 ///
+/// This decodes everything that `str::escape_debug` (see `textify::types::escaped`) writes:
+/// `\n`, `\r`, `\t`, `\0`, `\\`, `\'`, `\"` and `\u{XXXX}`. Any other `\x` keeps just the
+/// character `x`. A `\u{...}` whose value is not a Unicode scalar value (a surrogate, or above
+/// 10FFFF) becomes U+FFFD; the grammar already guarantees that it holds 1 to 6 hex digits.
+///
 /// # Arguments
 /// * `pair` - The pest pair containing the string to unescape (must be Rule::string_literal or Rule::quoted_name).
 ///
@@ -141,6 +146,14 @@ pub(crate) fn unescape_string(pair: Pair<Rule>) -> String {
                     'n' => result.push('\n'),
                     't' => result.push('\t'),
                     'r' => result.push('\r'),
+                    '0' => result.push('\0'),
+                    'u' if chars.as_str().starts_with('{') => {
+                        chars.next(); // the opening brace
+                        let digits: String = chars.by_ref().take_while(|&c| c != '}').collect();
+                        let code = u32::from_str_radix(&digits, 16)
+                            .expect("the grammar enforces 1 to 6 hex digits in a \\u{..} escape");
+                        result.push(char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER));
+                    }
                     // For all other characters (especially `"`, `'`, and `\`), we just
                     // push the character.
                     _ => result.push(next),
