@@ -202,7 +202,7 @@ Root[result]                   // Level 0 (no indentation)
 - **`identifier`**` := letter (letter / digit / "_")*`
   - Used for columns, function names, etc. that are proper identifiers.
   - Examples: `table_name`, `my_function`, `col1`
-- **`quoted_name`**` := '"' ("\\" . / !'"' .)* '"'`
+- **`quoted_name`**` := '"' (escape / !('"' / "\\") .)* '"'`
   - Used for columns, function names, etc. that are not valid as identifiers, and thus need quoting.
   - Examples: `"function name"`, `"table.name"`, `"table\.name"`, `"function \"with some\nescapes\""`
 
@@ -229,8 +229,13 @@ and [arguments](#arguments).
   - Examples: `3.14`, `-2.5`, `1.0`
 - **`boolean`**` := "true" / "false"`
   - Examples: `true`, `false`
-- **`string`**` := "'" ("\\" . / !"'" .)* "'"`
+- **`string`**` := "'" (escape / !("'" / "\\") .)* "'"`
   - Examples: `'hello'`, `'table name'`, `'C:\path\to\file'`, `'line1\nline2'`, `'quote\'s here'`
+- **`escape`**` := "\\" ("u{" hex{1,6} "}" / !"u{" .)`
+  - The escapes in `string` and `quoted_name`. The text format writes every string so that it reads back as the same string, using these escapes: `\n`, `\r`, `\t`, `\0` (NUL), `\\`, `\'`, `\"`, and `\u{XXXX}` (1 to 6 hex digits) for control characters and other characters that are not printable.
+  - A backslash before any other character stands for that character, so `\.` is `.`.
+  - `\u{` must be followed by 1 to 6 hex digits and `}`, otherwise the text does not parse. A value that is not a Unicode scalar value (a surrogate, or above `10FFFF`) is read as U+FFFD.
+  - Examples: `'a\0b'`, `'\u{200d}'`, `'\\0'` (a backslash followed by `0`)
 - **`null`**` := "null"`
   - Examples: `null:i64?`, `null:string?`, `null:date?`
   - A type annotation is required for `null`

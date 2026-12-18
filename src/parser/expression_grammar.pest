@@ -11,20 +11,25 @@ float      = @{ "-"? ~ ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT+ }
 boolean    = @{ "true" | "false" }
 null       = @{ "null" }
 
-// Basic string literals, does not handle escape sequences for simplicity here.
+// An escape sequence in a quoted string is a backslash and one character. The only
+// multi-character escape is `\u{XXXX}`, with 1 to 6 hex digits; a `\u{` that does not
+// complete one is a syntax error. The parser decodes the escapes (`unescape_string`).
+escape_sequence = _{ "\\" ~ (unicode_escape | (!"u{" ~ ANY)) }
+unicode_escape  = _{ "u{" ~ ASCII_HEX_DIGIT{1, 6} ~ "}" }
+
 // String literals are for literal values
 string_literal = @{
     "\'" ~  // opening quote
-  (("\\" ~ ANY) // Escape sequence
-  | (!"\'" ~ ANY) // Any character except the closing quote
+  (escape_sequence // Escape sequence
+  | (!("\'" | "\\") ~ ANY) // Any character except the closing quote and a backslash
   )* // middle
   ~ "\'" // closing quote
 }
 // Quoted names are for function names or other identifiers that need to be quoted
 quoted_name = @{
     "\"" ~  // opening quote
-  (("\\" ~ ANY) // Escape sequence
-  | (!"\"" ~ ANY) // Any character except the closing quote
+  (escape_sequence // Escape sequence
+  | (!("\"" | "\\") ~ ANY) // Any character except the closing quote and a backslash
   )* // middle
   ~ "\"" // closing quote
 }

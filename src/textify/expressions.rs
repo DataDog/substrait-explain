@@ -321,7 +321,7 @@ fn write_literal_value<S: Scope, W: fmt::Write>(
         LiteralType::I64(i) => write!(w, "{i}"),
         LiteralType::Fp32(f) => write!(w, "{f}"),
         LiteralType::Fp64(f) => write!(w, "{f}"),
-        LiteralType::String(s) => write!(w, "'{}'", s.escape_debug()),
+        LiteralType::String(s) => write!(w, "'{}'", escaped(s)),
         LiteralType::Binary(items) => textify_binary(items, ctx, w),
         LiteralType::Date(days) => {
             write!(w, "'{}'", escaped(&days_to_date_string(*days)))

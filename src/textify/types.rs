@@ -62,6 +62,10 @@ pub fn is_identifer(s: &str) -> bool {
 }
 
 /// Escape a string for use in a literal or quoted identifier.
+///
+/// This is `str::escape_debug`: `\n`, `\r`, `\t`, `\0`, `\\`, `\'` and `\"`, and `\u{XXXX}` for
+/// control characters and other characters that are not printable. The parser's `unescape_string`
+/// decodes all of these, so keep the two in step.
 pub fn escaped(s: &str) -> impl fmt::Display + fmt::Debug {
     s.escape_debug()
 }
