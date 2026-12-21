@@ -3,9 +3,6 @@
 mod common;
 
 use common::roundtrip_plan;
-use substrait::proto::expression::literal::LiteralType;
-use substrait::proto::expression::{Literal, RexType};
-use substrait::proto::{plan_rel, rel};
 use substrait_explain::{Parser, format};
 
 #[test]
@@ -253,25 +250,13 @@ fn fixed_char_types_preserve_non_positive_lengths() {
 
 #[test]
 fn fixed_char_formatter_reports_empty_values() {
-    let mut plan = Parser::parse(&fixed_char_plan("'é!':fixedchar<2>")).unwrap();
-    let Some(plan_rel::RelType::Root(root)) = &mut plan.relations[0].rel_type else {
-        panic!("expected Root");
-    };
-    let Some(rel::RelType::Project(project)) = &mut root.input.as_mut().unwrap().rel_type else {
-        panic!("expected Project");
-    };
-    let Some(RexType::Literal(Literal {
-        literal_type: Some(LiteralType::FixedChar(value)),
-        ..
-    })) = &mut project.expressions[0].rex_type
-    else {
-        panic!("expected fixed-character literal");
-    };
-    value.clear();
+    let input = fixed_char_plan("'':fixedchar<0>");
+    let plan = Parser::parse(&input).unwrap();
+    let (text, errors) = format(&plan);
 
-    let (_, errors) = format(&plan);
+    assert_eq!(text.trim(), input);
     let [error] = errors.as_slice() else {
-        panic!("expected one formatting error, got {errors:?}");
+        panic!("expected one formatting diagnostic, got {errors:?}");
     };
     assert!(
         error

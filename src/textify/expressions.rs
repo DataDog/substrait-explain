@@ -308,14 +308,13 @@ fn write_interval_day_to_second_literal<S: Scope, W: fmt::Write>(
 
 fn write_fixed_char_value<S: Scope, W: fmt::Write>(value: &str, ctx: &S, w: &mut W) -> fmt::Result {
     if value.is_empty() {
-        return write!(
-            w,
-            "{}",
-            ctx.failure(PlanError::invalid(
+        ctx.push_error(
+            PlanError::invalid(
                 "FixedChar",
                 Some("literal"),
                 "expected at least one character",
-            )),
+            )
+            .into(),
         );
     }
     write!(w, "'{}'", escaped(value))
