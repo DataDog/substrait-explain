@@ -495,15 +495,29 @@ impl Textify for expr::Literal {
             );
         };
         write_literal_value(lit, ctx, w)?;
+        if let LiteralType::Null(typ) = lit {
+            return write!(w, ":{}", ctx.expect(Some(typ)));
+        }
+
+        if self.type_variation_reference != 0 {
+            ctx.push_error(
+                PlanError::unimplemented(
+                    "LiteralType",
+                    Some("type_variation_reference"),
+                    format!(
+                        "literal type variation reference {} is not supported",
+                        self.type_variation_reference
+                    ),
+                )
+                .into(),
+            );
+        }
+
         let show_suffix = match ctx.options().literal_types {
             Visibility::Never => false,
             Visibility::Always => true,
             Visibility::Required => self.nullable || !is_default_for_syntax(lit),
         };
-        if let LiteralType::Null(typ) = lit {
-            write!(w, ":{}", ctx.expect(Some(typ)))?;
-            return Ok(());
-        }
         if show_suffix {
             write_literal_type_suffix(lit, self.nullable, w)?;
         }
@@ -1276,6 +1290,31 @@ mod tests {
 
         let literal = non_nullable_literal(LiteralType::Boolean(true));
         assert_eq!(ctx.textify_no_errors(&literal), "true");
+    }
+
+    #[test]
+    fn test_fixed_char_literal_reports_type_variation() {
+        let ctx = TestContext::new()
+            .with_urn(1, "extension:example:types")
+            .with_type_variation(1, 2, "custom_char");
+        let literal = expr::Literal {
+            nullable: false,
+            type_variation_reference: 2,
+            literal_type: Some(LiteralType::FixedChar("ab".into())),
+        };
+
+        let (text, errors) = ctx.textify(&literal);
+
+        assert_eq!(text, "'ab':fixedchar<2>");
+        let [FormatError::Format(error)] = errors.0.as_slice() else {
+            panic!("expected one formatting diagnostic, got {errors:?}");
+        };
+        assert_eq!(error.error_type, FormatErrorType::Unimplemented);
+        assert_eq!(error.lookup.as_deref(), Some("type_variation_reference"));
+        assert_eq!(
+            error.description,
+            "literal type variation reference 2 is not supported"
+        );
     }
 
     fn interval_day_literal(
