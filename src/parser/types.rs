@@ -274,14 +274,10 @@ fn parse_fixed_char_type(pair: Pair<Rule>) -> Result<Type, MessageParseError> {
     let mut fields = iter_pairs(pair.into_inner());
     let nullability = fields.parse_next::<Nullability>();
     let length = fields.pop(Rule::integer);
-    let parsed = length.as_str().parse::<i32>().ok().filter(|n| *n > 0);
+    let parsed = length.as_str().parse::<i32>();
     fields.done();
-    let length = parsed.ok_or_else(|| {
-        MessageParseError::invalid(
-            "FixedChar",
-            length.as_span(),
-            "length must be a positive i32",
-        )
+    let length = parsed.map_err(|_| {
+        MessageParseError::invalid("FixedChar", length.as_span(), "length must fit in an i32")
     })?;
     Ok(Type {
         kind: Some(Kind::FixedChar(proto::r#type::FixedChar {

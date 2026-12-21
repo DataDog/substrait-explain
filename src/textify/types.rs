@@ -447,14 +447,26 @@ impl Textify for ptype::Kind {
                 i.type_variation_reference,
                 Parameters(&[Some(Parameter::Integer(i.precision as i64))]),
             ),
-            ptype::Kind::FixedChar(c) => textify_type(
-                ctx,
-                w,
-                "fixedchar",
-                c.nullability(),
-                c.type_variation_reference,
-                Parameters(&[Some(Parameter::Integer(c.length as i64))]),
-            ),
+            ptype::Kind::FixedChar(c) => {
+                if c.length <= 0 {
+                    ctx.push_error(
+                        PlanError::invalid(
+                            "FixedChar",
+                            Some("length"),
+                            format!("length must be positive, got {}", c.length),
+                        )
+                        .into(),
+                    );
+                }
+                textify_type(
+                    ctx,
+                    w,
+                    "fixedchar",
+                    c.nullability(),
+                    c.type_variation_reference,
+                    Parameters(&[Some(Parameter::Integer(c.length as i64))]),
+                )
+            }
             ptype::Kind::Varchar(c) => textify_type(
                 ctx,
                 w,

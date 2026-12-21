@@ -195,6 +195,7 @@ fn fixed_char_literals_reject_mismatched_lengths() {
         ("'é!':fixedchar<3>", 3),
         ("'abc':fixedchar<2>", 2),
         ("'':fixedchar<1>", 1),
+        ("'':fixedchar<-1>", -1),
     ] {
         let error = Parser::parse(&fixed_char_plan(expression)).expect_err(expression);
         assert!(
@@ -206,13 +207,17 @@ fn fixed_char_literals_reject_mismatched_lengths() {
     }
 }
 
+fn fixed_char_type_plan(length: &str) -> String {
+    format!("=== Plan\nRoot[code]\n  Read[items => code:fixedchar<{length}>]")
+}
+
 #[test]
-fn fixed_char_types_reject_invalid_lengths() {
-    for length in ["0", "-1", "2147483648"] {
-        let plan = fixed_char_plan(&format!("'a':fixedchar<{length}>"));
+fn fixed_char_types_reject_lengths_outside_i32() {
+    for length in ["2147483648", "-2147483649"] {
+        let plan = fixed_char_type_plan(length);
         let error = Parser::parse(&plan).expect_err(length);
         assert!(
-            error.to_string().contains("length must be a positive i32"),
+            error.to_string().contains("length must fit in an i32"),
             "{error}"
         );
     }
@@ -220,7 +225,30 @@ fn fixed_char_types_reject_invalid_lengths() {
 
 #[test]
 fn fixed_char_type_roundtrips_at_maximum_length() {
-    roundtrip_plan("=== Plan\nRoot[code]\n  Read[items => code:fixedchar<2147483647>]");
+    roundtrip_plan(&fixed_char_type_plan("2147483647"));
+}
+
+#[test]
+fn fixed_char_types_preserve_non_positive_lengths() {
+    for (input, length) in [
+        (fixed_char_type_plan("0"), 0),
+        (fixed_char_type_plan("-2147483648"), i32::MIN),
+        (fixed_char_plan("null:fixedchar?<-1>"), -1),
+    ] {
+        let plan = Parser::parse(&input).unwrap();
+        let (text, errors) = format(&plan);
+
+        assert_eq!(text.trim(), input);
+        let [error] = errors.as_slice() else {
+            panic!("expected one formatting diagnostic, got {errors:?}");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("length must be positive, got {length}")),
+            "{error}"
+        );
+    }
 }
 
 #[test]

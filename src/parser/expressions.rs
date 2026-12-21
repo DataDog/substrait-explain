@@ -230,7 +230,7 @@ fn to_string_literal(value: Pair<Rule>, typ: Option<Type>) -> Result<Literal, Me
 
     match &kind {
         Kind::FixedChar(ty) => {
-            if string_value.chars().count() != ty.length as usize {
+            if usize::try_from(ty.length).ok() != Some(string_value.chars().count()) {
                 return Err(MessageParseError::invalid(
                     "FixedChar",
                     value.as_span(),
