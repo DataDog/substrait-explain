@@ -492,7 +492,6 @@ impl Textify for expr::Literal {
                     )
                     .into(),
                 );
-                write!(w, "[#{outer_variation}]")?;
             }
             return write!(w, ":{}", ctx.expect(Some(typ)));
         }

@@ -3,6 +3,7 @@ use std::fmt::{Debug, Display};
 use substrait::proto::expression::{FieldReference, Literal, ScalarFunction};
 use substrait::proto::{Expression, Type};
 
+use crate::Parser;
 use crate::extensions::SimpleExtensions;
 use crate::extensions::simple::{ExtensionKind, MissingReference};
 use crate::fixtures::TestContext;
@@ -230,7 +231,7 @@ fn undeclared_literal_variation_reports_a_missing_reference() {
 }
 
 #[test]
-fn typed_null_preserves_an_outer_variation_with_a_diagnostic() {
+fn typed_null_reports_an_outer_variation() {
     let ctx = TestContext::new()
         .with_urn(1, "extension:example:storage")
         .with_type_variation(1, 2, "packed");
@@ -239,15 +240,13 @@ fn typed_null_preserves_an_outer_variation_with_a_diagnostic() {
     literal.type_variation_reference = 17;
 
     let (rendered, errors) = ctx.textify(&literal);
-    assert_eq!(rendered, "null[#17]:i64?[packed]");
+    assert_eq!(rendered, input);
     assert!(matches!(
         errors.0.as_slice(),
         [FormatError::Format(error)] if error.lookup.as_deref() == Some("Null")
     ));
-    assert_eq!(
-        must_parse(Literal::parse(&ctx.extensions, &rendered), &rendered),
-        literal
-    );
+    let plan = "=== Plan\nRoot[x]\n  Project[null[#17]:i64?]\n    Read[items => id:i64]";
+    assert!(Parser::parse(plan).is_err());
 }
 
 #[test]

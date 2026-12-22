@@ -506,7 +506,7 @@ for a non-null scalar when its type ascription is omitted:
 
 ```text
 expression_literal := (float / integer / boolean / string) (":" type)?
-                    / "null" ("[" anchor "]")? ":" type
+                    / "null" ":" type
 ```
 
 - An unannotated `integer` has type `i64`; an annotation can select another
@@ -523,8 +523,8 @@ expression_literal := (float / integer / boolean / string) (":" type)?
 
 Use the same [suffix](#type-variations) on the literal's type, as in
 `42:i64[packed]` or `null:i64?[packed]`. For a typed null, the variation belongs
-to the nested type. If the protobuf also has an invalid outer reference,
-formatting preserves it with a diagnostic as `null[#17]:i64?[packed]`.
+to the nested type. A nonzero variation on the protobuf null literal itself
+produces a formatting diagnostic.
 
 #### Examples
 
