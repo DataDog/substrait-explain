@@ -306,6 +306,20 @@ fn write_interval_day_to_second_literal<S: Scope, W: fmt::Write>(
     write!(w, "'{}'", escaped(&duration))
 }
 
+fn write_fixed_char_value<S: Scope, W: fmt::Write>(value: &str, ctx: &S, w: &mut W) -> fmt::Result {
+    if value.is_empty() {
+        ctx.push_error(
+            PlanError::invalid(
+                "LiteralType",
+                Some("FixedChar"),
+                "FixedChar literal expected at least one character",
+            )
+            .into(),
+        );
+    }
+    write!(w, "'{}'", escaped(value))
+}
+
 /// Write just the value portion of a literal, with no type suffix or
 /// nullability marker.
 ///
@@ -347,7 +361,7 @@ fn write_literal_value<S: Scope, W: fmt::Write>(
             write_interval_day_to_second_literal(interval, ctx, w)
         }
         LiteralType::IntervalCompound(_) => unimplemented_literal("IntervalCompound", ctx, w),
-        LiteralType::FixedChar(_) => unimplemented_literal("FixedChar", ctx, w),
+        LiteralType::FixedChar(value) => write_fixed_char_value(value, ctx, w),
         LiteralType::VarChar(_) => unimplemented_literal("VarChar", ctx, w),
         LiteralType::FixedBinary(_) => unimplemented_literal("FixedBinary", ctx, w),
         LiteralType::Decimal(_) => unimplemented_literal("Decimal", ctx, w),
@@ -409,6 +423,10 @@ fn write_literal_type_suffix<W: fmt::Write>(
         LiteralType::String(_) => ("string", None),
         LiteralType::Binary(_) => ("binary", None),
         LiteralType::Date(_) => ("date", None),
+        LiteralType::FixedChar(value) => {
+            let marker = if nullable { "?" } else { "" };
+            return write!(w, ":fixedchar{marker}<{}>", value.chars().count());
+        }
         #[allow(deprecated)]
         LiteralType::Time(_) => ("time", None),
         #[allow(deprecated)]
@@ -476,15 +494,29 @@ impl Textify for expr::Literal {
             );
         };
         write_literal_value(lit, ctx, w)?;
+        if let LiteralType::Null(typ) = lit {
+            return write!(w, ":{}", ctx.expect(Some(typ)));
+        }
+
+        if self.type_variation_reference != 0 {
+            ctx.push_error(
+                PlanError::unimplemented(
+                    "LiteralType",
+                    Some("type_variation_reference"),
+                    format!(
+                        "literal type variation reference {} is not supported",
+                        self.type_variation_reference
+                    ),
+                )
+                .into(),
+            );
+        }
+
         let show_suffix = match ctx.options().literal_types {
             Visibility::Never => false,
             Visibility::Always => true,
             Visibility::Required => self.nullable || !is_default_for_syntax(lit),
         };
-        if let LiteralType::Null(typ) = lit {
-            write!(w, ":{}", ctx.expect(Some(typ)))?;
-            return Ok(());
-        }
         if show_suffix {
             write_literal_type_suffix(lit, self.nullable, w)?;
         }
@@ -1257,6 +1289,31 @@ mod tests {
 
         let literal = non_nullable_literal(LiteralType::Boolean(true));
         assert_eq!(ctx.textify_no_errors(&literal), "true");
+    }
+
+    #[test]
+    fn test_fixed_char_literal_reports_type_variation() {
+        let ctx = TestContext::new()
+            .with_urn(1, "extension:example:types")
+            .with_type_variation(1, 2, "custom_char");
+        let literal = expr::Literal {
+            nullable: false,
+            type_variation_reference: 2,
+            literal_type: Some(LiteralType::FixedChar("ab".into())),
+        };
+
+        let (text, errors) = ctx.textify(&literal);
+
+        assert_eq!(text, "'ab':fixedchar<2>");
+        let [FormatError::Format(error)] = errors.0.as_slice() else {
+            panic!("expected one formatting diagnostic, got {errors:?}");
+        };
+        assert_eq!(error.error_type, FormatErrorType::Unimplemented);
+        assert_eq!(error.lookup.as_deref(), Some("type_variation_reference"));
+        assert_eq!(
+            error.description,
+            "literal type variation reference 2 is not supported"
+        );
     }
 
     fn interval_day_literal(

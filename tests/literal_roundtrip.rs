@@ -3,7 +3,7 @@
 mod common;
 
 use common::roundtrip_plan;
-use substrait_explain::Parser;
+use substrait_explain::{Parser, format};
 
 #[test]
 fn test_float_literal_roundtrip() {
@@ -165,4 +165,103 @@ Root[statusq]
       Read[events.logs => status:string?]
 "#;
     roundtrip_plan(plan);
+}
+
+fn fixed_char_plan(expression: &str) -> String {
+    format!("=== Plan\nRoot[result]\n  Project[{expression}]\n    Read[items => id:i64]")
+}
+
+#[test]
+fn fixed_char_literals_roundtrip() {
+    for expression in [
+        "'é!':fixedchar<2>",
+        "'a':fixedchar?<1>",
+        "'💡':fixedchar<1>",
+        "'a ':fixedchar<2>",
+        r"'a\'\\':fixedchar<3>",
+        "null:fixedchar?<2>",
+    ] {
+        roundtrip_plan(&fixed_char_plan(expression));
+    }
+}
+
+#[test]
+fn fixed_char_literals_reject_mismatched_lengths() {
+    for (expression, expected_length, actual_length) in [
+        ("'a':fixedchar<2>", 2, 1),
+        ("'é!':fixedchar<3>", 3, 2),
+        ("'abc':fixedchar<2>", 2, 3),
+        ("'':fixedchar<1>", 1, 0),
+        ("'':fixedchar<-1>", -1, 0),
+    ] {
+        let error = Parser::parse(&fixed_char_plan(expression)).expect_err(expression);
+        assert!(
+            error.to_string().contains(&format!(
+                "expected {expected_length} characters, got {actual_length}"
+            )),
+            "{error}"
+        );
+    }
+}
+
+fn fixed_char_type_plan(length: &str) -> String {
+    format!("=== Plan\nRoot[code]\n  Read[items => code:fixedchar<{length}>]")
+}
+
+#[test]
+fn fixed_char_types_reject_lengths_outside_i32() {
+    for length in ["2147483648", "-2147483649"] {
+        let plan = fixed_char_type_plan(length);
+        let error = Parser::parse(&plan).expect_err(length);
+        assert!(
+            error.to_string().contains("length must fit in an i32"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn fixed_char_type_roundtrips_at_maximum_length() {
+    roundtrip_plan(&fixed_char_type_plan("2147483647"));
+}
+
+#[test]
+fn fixed_char_types_preserve_non_positive_lengths() {
+    for (input, length) in [
+        (fixed_char_type_plan("0"), 0),
+        (fixed_char_type_plan("-2147483648"), i32::MIN),
+        (fixed_char_plan("null:fixedchar?<-1>"), -1),
+    ] {
+        let plan = Parser::parse(&input).unwrap();
+        let (text, errors) = format(&plan);
+
+        assert_eq!(text.trim(), input);
+        let [error] = errors.as_slice() else {
+            panic!("expected one formatting diagnostic, got {errors:?}");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("length must be positive, got {length}")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn fixed_char_formatter_reports_empty_values() {
+    let input = fixed_char_plan("'':fixedchar<0>");
+    let plan = Parser::parse(&input).unwrap();
+    let (text, errors) = format(&plan);
+
+    assert_eq!(text.trim(), input);
+    let [error] = errors.as_slice() else {
+        panic!("expected one formatting diagnostic, got {errors:?}");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("LiteralType: FixedChar literal expected at least one character"),
+        "{error}"
+    );
 }

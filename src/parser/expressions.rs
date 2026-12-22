@@ -229,6 +229,21 @@ fn to_string_literal(value: Pair<Rule>, typ: Option<Type>) -> Result<Literal, Me
     };
 
     match &kind {
+        Kind::FixedChar(ty) => {
+            let actual_length = string_value.chars().count();
+            if usize::try_from(ty.length).ok() != Some(actual_length) {
+                return Err(MessageParseError::invalid(
+                    "FixedChar",
+                    value.as_span(),
+                    format!("expected {} characters, got {actual_length}", ty.length),
+                ));
+            }
+            Ok(Literal {
+                literal_type: Some(LiteralType::FixedChar(string_value)),
+                nullable: ty.nullability != Nullability::Required as i32,
+                type_variation_reference: ty.type_variation_reference,
+            })
+        }
         Kind::Date(d) => {
             // Parse date in ISO 8601 format: YYYY-MM-DD
             let date_days = parse_date_to_days(&string_value, value.as_span())?;
@@ -1528,6 +1543,19 @@ mod tests {
         };
         assert_parses_with(&extensions, "78:i32?", expected_i32);
         assert_parses_with(&extensions, "42:i64?", expected_i64);
+    }
+
+    #[test]
+    fn test_parse_nullable_fixed_char_literal() {
+        assert_parses_with(
+            &SimpleExtensions::default(),
+            "'a':fixedchar?<1>",
+            Literal {
+                literal_type: Some(LiteralType::FixedChar("a".into())),
+                nullable: true,
+                type_variation_reference: 0,
+            },
+        );
     }
 
     #[test]

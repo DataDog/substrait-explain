@@ -238,7 +238,7 @@ and [arguments](#arguments).
   - String literals with type annotations for non-primitive types
   - Examples: `'2023-01-01':date`, `'2023-12-25T14:30:45.123':timestamp`, `'2023-01-01T12:00:00.123456789':precisiontimestamp<9>`, `'14:30:45.123456':precisiontime<6>`, `'5d 3s':interval_day<0>`
 
-All basic literal types (`integer`, `float`, `boolean`, and `string`) are supported, plus `date`, `time`, `timestamp`, `precisiontime`, `precisiontimestamp`, `precisiontimestamptz`, `interval_day`, and typed null literals. Other Substrait literal types (e.g., `interval_year`, `decimal`, `uuid`) are not yet implemented. The deprecated `timestamp_tz` literal is also not yet implemented; use `precisiontimestamptz<6>` instead.
+All basic literal types (`integer`, `float`, `boolean`, and `string`) are supported, plus `date`, `time`, `timestamp`, `precisiontime`, `precisiontimestamp`, `precisiontimestamptz`, `interval_day`, `fixedchar`, and typed null literals. Other Substrait literal types (e.g., `interval_year`, `decimal`, `uuid`) are not yet implemented. The deprecated `timestamp_tz` literal is also not yet implemented; use `precisiontimestamptz<6>` instead.
 
 #### `interval_day` Typed Literals
 
@@ -353,6 +353,19 @@ Root[result]
 ### Compound Types
 
 Compound types follow the same syntax as standard Substrait parameterized types.
+
+#### `fixedchar` Types
+
+```text
+fixed_char_type := "fixedchar" nullability? "<" integer ">"
+```
+
+`fixedchar<L>` requires a length. Put `?` before the length for a nullable
+type, as in `fixedchar?<4>`.
+
+Substrait allows lengths from 1 through 2,147,483,647. Explain accepts any
+signed 32-bit length in a type. When formatting a type with a zero or negative
+length, Explain preserves the length and reports a diagnostic.
 
 #### Precision Time And Timestamp Types
 
@@ -505,10 +518,30 @@ null:date?
 ```
 
 The supported non-primitive literal types are `date`, `time`, `timestamp`,
-`precisiontime`, `precisiontimestamp`, and `precisiontimestamptz`. Other
-Substrait literal types, including `interval_year`, `decimal`, and `uuid`, are
+`precisiontime`, `precisiontimestamp`, `precisiontimestamptz`, and `fixedchar`.
+Other Substrait literal types, including `interval_year`, `decimal`, and `uuid`, are
 not yet implemented. The deprecated `timestamp_tz` literal is also not
 implemented; use `precisiontimestamptz<6>` instead.
+
+#### `fixedchar` Typed Literals
+
+```text
+fixed_char_literal := string ":" fixed_char_type
+```
+
+Explain counts Unicode scalar values (Rust `char`). A precomposed `é` counts
+as one. An `e` followed by a combining acute accent counts as two.
+
+The declared length must match the decoded string exactly. The protobuf
+`Literal.fixed_char` field stores only the string, so Explain derives the length
+from the value when formatting. For example, `'a':fixedchar<2>` is rejected.
+
+- `'é!':fixedchar<2>` is a fixed-character literal.
+- `'a':fixedchar?<1>` is a nullable fixed-character literal.
+- `null:fixedchar?<2>` is a typed null.
+
+Explain accepts `''` with the annotation `:fixedchar<0>` and reports a
+diagnostic when formatting that empty value.
 
 ### Field References
 
