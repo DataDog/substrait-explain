@@ -24,11 +24,13 @@
 //! ```
 
 use std::collections::HashSet;
+use std::sync::LazyLock;
 
 use anyhow::Context;
 use prost::Message;
-use prost_reflect::{DescriptorPool, DynamicMessage};
+use prost_reflect::{DescriptorPool, DynamicMessage, MessageDescriptor};
 use prost_types::FileDescriptorSet;
+use substrait::proto::expression::Literal;
 use substrait::proto::{FILE_DESCRIPTOR_SET, Plan};
 
 /// Build a [`DescriptorPool`] covering the Substrait core schema plus any extra
@@ -95,4 +97,37 @@ pub fn parse_json(json: &str, pool: &DescriptorPool) -> anyhow::Result<Plan> {
 
     Plan::decode(dyn_msg.encode_to_vec().as_slice())
         .context("failed to decode Plan from dynamic message bytes")
+}
+
+fn literal_descriptor() -> &'static MessageDescriptor {
+    static DESCRIPTOR: LazyLock<MessageDescriptor> = LazyLock::new(|| {
+        build_descriptor_pool(&[])
+            .expect("embedded Substrait descriptors must be valid")
+            .get_message_by_name("substrait.Expression.Literal")
+            .expect("embedded Substrait schema must define Literal")
+    });
+    &DESCRIPTOR
+}
+
+pub(crate) fn parse_literal_json(json: &str) -> anyhow::Result<Literal> {
+    if let Ok(literal) = serde_json::from_str(json) {
+        return Ok(literal);
+    }
+    let mut deserializer = serde_json::Deserializer::from_str(json);
+    let literal = DynamicMessage::deserialize(literal_descriptor().clone(), &mut deserializer)?;
+    deserializer.end()?;
+    Ok(literal.transcode_to()?)
+}
+
+pub(crate) fn render_literal_json(literal: &Literal) -> serde_json::Result<String> {
+    // Expand known Any payloads only when doing so preserves their exact bytes.
+    if let Ok(message) = DynamicMessage::decode(
+        literal_descriptor().clone(),
+        literal.encode_to_vec().as_slice(),
+    ) && let Ok(json) = serde_json::to_string(&message)
+        && parse_literal_json(&json).is_ok_and(|parsed| parsed == *literal)
+    {
+        return Ok(json);
+    }
+    serde_json::to_string(literal)
 }

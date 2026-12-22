@@ -33,6 +33,8 @@ use super::{
 };
 use crate::extensions::SimpleExtensions;
 use crate::extensions::simple::{CompoundName, ExtensionKind};
+#[cfg(feature = "cli")]
+use crate::json::parse_literal_json;
 use crate::precision::SupportedPrecision;
 
 /// A field index (e.g., parsed from "$0" -> 0).
@@ -704,6 +706,31 @@ fn interval_day_from_pair(
     Ok(interval)
 }
 
+fn to_user_defined_literal(pair: Pair<Rule>) -> Result<Literal, MessageParseError> {
+    assert_eq!(pair.as_rule(), Rule::user_defined_literal);
+    let span = pair.as_span();
+    #[cfg(feature = "cli")]
+    {
+        let json = unescape_string(unwrap_single_pair(pair));
+        let literal = parse_literal_json(&json)
+            .map_err(|error| MessageParseError::invalid("UserDefined", span, error))?;
+        if !matches!(literal.literal_type, Some(LiteralType::UserDefined(_))) {
+            return Err(MessageParseError::invalid(
+                "UserDefined",
+                span,
+                "expected a userDefined protobuf literal",
+            ));
+        }
+        Ok(literal)
+    }
+    #[cfg(not(feature = "cli"))]
+    Err(MessageParseError::invalid(
+        "UserDefined",
+        span,
+        "protobuf JSON literals require the cli feature",
+    ))
+}
+
 impl ScopedParsePair for Literal {
     fn rule() -> Rule {
         Rule::expression_literal
@@ -732,6 +759,7 @@ impl ScopedParsePair for Literal {
             Rule::boolean => to_boolean_literal(value, typ),
             Rule::string_literal => to_string_literal(value, typ),
             Rule::null => to_null_literal(value, typ),
+            Rule::user_defined_literal => to_user_defined_literal(value),
             _ => unreachable!("Literal unexpected rule: {:?}", value.as_rule()),
         }
     }

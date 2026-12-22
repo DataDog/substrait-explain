@@ -500,6 +500,7 @@ for a non-null scalar when its type ascription is omitted:
 ```text
 expression_literal := (float / integer / boolean / string) (":" type)?
                     / "null" ":" type
+                    / "literal[" string "]"
 ```
 
 - An unannotated `integer` has type `i64`; an annotation can select another
@@ -529,6 +530,14 @@ The supported non-primitive literal types are `date`, `time`, `timestamp`,
 Substrait literal types, including `interval_year`, `decimal`, and `uuid`, are
 not yet implemented. The deprecated `timestamp_tz` literal is also not
 implemented; use `precisiontimestamptz<6>` instead.
+
+### User-Defined Literals
+
+With the `cli` feature, `literal['…']` carries a user-defined Substrait
+`Literal` as protobuf JSON. For payloads whose schema is embedded, formatting
+can show the decoded `Any` fields. An opaque payload retains its type URL and
+base64 value. The wrapper also preserves the literal's nullability, type
+variation, and type parameters.
 
 ### Field References
 
