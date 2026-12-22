@@ -1,27 +1,39 @@
 ---
 name: Feature Request
-about: Suggest a new feature for substrait-explain
+about: Request a feature, Substrait support, or a text-format syntax change
 title: "[FEATURE] "
-labels: ["type/enhancement"]
+labels: ["enhancement"]
 assignees: ""
 ---
 
+<!--
+- Requesting a feature? Fill out Summary, Motivation, and (if relevant) an
+  example Substrait plan under Additional Context.
+- Planning to implement a text-format syntax change? Also fill out Proposed
+  Syntax or Solution below so maintainers can discuss and agree on the syntax
+  in this issue before you open a PR.
+
+See:
+- https://github.com/DataDog/substrait-explain/blob/main/CONTRIBUTING.md
+- https://github.com/DataDog/substrait-explain/blob/main/DESIGN.md
+-->
+
 ## Summary
 
-A clear and concise description of the feature you're proposing.
+Describe the feature or Substrait capability you're requesting.
 
 ## Motivation
 
-Why is this feature needed? What problem does it solve?
+Explain why this feature is needed and what problem it solves. For Substrait features, link the relevant upstream Substrait spec page or `.proto` definition.
 
-## Proposed Solution
+## Proposed Syntax or Solution (Optional)
 
-Describe the feature and how it would work.
+If you plan to implement a syntax change (or have an idea to suggest), share concrete text-format plan examples, how they map to Substrait protobuf fields, and any compatibility considerations.
 
-## Alternatives Considered
+## Alternatives Considered (Optional)
 
-Any other solutions you've thought about?
+List other approaches or syntax variants you considered and their trade-offs.
 
 ## Additional Context
 
-Any other context, screenshots, or examples that might be helpful?
+Include reproducible examples (e.g., a Substrait JSON plan and `substrait-explain` output/errors) or any other helpful references.

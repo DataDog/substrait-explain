@@ -65,8 +65,10 @@ Relations generally follow `RelationName[arguments => output_columns]` with
 
 - For project-level design philosophy like compatibility expectations, error handling
   posture, extension boundaries, or format change guidance, read `DESIGN.md`.
-- For syntax or text-format changes, read `GRAMMAR.md` and update the docs,
-  Pest grammar, parser, textifier, and roundtrip tests together.
+- For syntax or text-format changes, first verify that a GitHub Issue records
+  the agreed syntax (see `CONTRIBUTING.md`; stop and check with the user if
+  not). Then read `GRAMMAR.md` and update the docs, Pest grammar, parser,
+  textifier, and roundtrip tests together.
 - For contributor process, PR expectations, issue shape, or public guidance,
   read `CONTRIBUTING.md`.
 - For local workflow or user-specific rules, read `AGENTS.local.md` if it

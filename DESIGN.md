@@ -106,6 +106,8 @@ only for part of the library.
 
 Format changes should preserve the project goals above:
 
+- discuss and agree on text-format syntax changes in a GitHub Issue before
+  opening a PR for review (see [`CONTRIBUTING.md`](CONTRIBUTING.md));
 - start from the upstream Substrait spec or protobuf definition;
 - describe text-format choices as representation choices, not Substrait changes;
 - update `GRAMMAR.md`, the Pest grammar, parser, textifier, and round-trip tests
