@@ -292,10 +292,10 @@ The type syntax in this grammar follows the [standard Substrait type definition 
 
 ### Type Syntax Overview
 
-All types follow this general pattern:
+Type forms that support these components use the following order:
 
 ```text
-type := ("u!")? identifier anchor? urn_anchor? nullability? variation? parameters?
+type := ("u!")? identifier anchor? urn_anchor? nullability? type_variation? parameters?
 ```
 
 Where:
@@ -304,19 +304,30 @@ Where:
 - **`anchor`**` := "#" integer` - Extension anchor (e.g., `#10`)
 - **`urn_anchor`**` := "@" integer` - URN anchor (e.g., `@1`)
 - **`nullability`**` := "?"` - Optional nullability indicator (defaults to non-nullable)
+- **`type_variation`** - Optional [variation suffix](#type-variations)
 - **`parameters`**` := "<" (param ("," param)*)? ">"` - Optional type parameters
 - **`param`**` := type / integer / name` - Type parameter (type, integer, or name)
 
 ### Type Variations
 
-A type can include a declared variation after its nullability marker and
-before its parameters. For example, `i64?[encoded]` and
-`list[encoded#2]<i64>` refer to variations declared in `Type Variations`.
-Include the anchor when the name is ambiguous. Omit the suffix or write `[0]`
-for the system-preferred variation.
+The suffix goes after the nullability marker and before the type parameters,
+as in `i64?[packed]` and `list[packed#2]<i64>`.
 
-If a plan references an undeclared anchor, formatting reports it and retains
-the reference as `[#2]` so the value can round-trip for debugging.
+#### Syntax
+
+```text
+type_variation := "[" identifier anchor? "]"
+```
+
+`[packed]` resolves a unique name in the plan's `Type Variations` section.
+`[packed#2]` identifies a declaration by its name and anchor. The protobuf
+stores the anchor as a `uint32`. Omit the suffix for the system-preferred
+variation (anchor `0`).
+
+Parsing rejects unknown names, ambiguous names without an anchor, and
+name-and-anchor pairs without a matching declaration. When a protobuf plan
+references an undeclared anchor, formatting reports a missing-reference
+diagnostic.
 
 ### Simple Types
 
@@ -324,7 +335,7 @@ Simple types are the basic Substrait types with optional nullability.
 
 #### Syntax
 
-`simple_type_name nullability?`
+`simple_type := simple_type_name nullability? type_variation?`
 
 #### Simple Type Names
 
@@ -363,18 +374,23 @@ Root[result]
 
 ### Compound Types
 
-Compound types follow the same syntax as standard Substrait parameterized types.
+Compound types enclose their parameters in angle brackets. The list,
+interval-day, and precision types accept a variation suffix before the
+parameters.
+
+```text
+list_type         := "list" nullability? type_variation? "<" type ">"
+interval_day_type := "interval_day" nullability? type_variation? "<" integer ">"
+```
 
 #### Precision Time And Timestamp Types
-
-Precision time and timestamp types put the nullability marker before the precision parameter.
 
 #### Syntax
 
 ```text
-precision_time_type         := "precisiontime" nullability? "<" integer ">"
-precision_timestamp_type    := "precisiontimestamp" nullability? "<" integer ">"
-precision_timestamp_tz_type := "precisiontimestamptz" nullability? "<" integer ">"
+precision_time_type         := "precisiontime" nullability? type_variation? "<" integer ">"
+precision_timestamp_type    := "precisiontimestamp" nullability? type_variation? "<" integer ">"
+precision_timestamp_tz_type := "precisiontimestamptz" nullability? type_variation? "<" integer ">"
 ```
 
 The precision parameter follows the Substrait unit convention: `0` means
@@ -435,7 +451,7 @@ User-defined types extend the standard Substrait UDT syntax to support anchors a
 
 #### Syntax
 
-`("u!")? identifier anchor? urn_anchor? nullability? variation? parameters?`
+`("u!")? identifier anchor? urn_anchor? nullability? type_variation? parameters?`
 
 #### Key differences from standard Substrait
 
@@ -503,11 +519,12 @@ expression_literal := (float / integer / boolean / string) (":" type)?
 - A `null` literal requires an explicit type, such as `null:i64?`,
   `null:string?`, or `null:date?`.
 
-A non-null literal with a type variation includes its type annotation, as in
-`42:i64[packed]`. An undeclared anchor such as `42:i64[#17]` is preserved with
-a formatting diagnostic. A typed null normally declares its variation on its
-nested type (`null:i64?[packed]`). If the protobuf also has an invalid outer
-reference, Explain preserves it with a diagnostic as `null[#17]:i64?[packed]`.
+#### Type Variations on Literals
+
+Use the same [suffix](#type-variations) on the literal's type, as in
+`42:i64[packed]` or `null:i64?[packed]`. For a typed null, the variation belongs
+to the nested type. If the protobuf also has an invalid outer reference,
+formatting preserves it with a diagnostic as `null[#17]:i64?[packed]`.
 
 #### Examples
 

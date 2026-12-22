@@ -78,9 +78,8 @@ parameters = { "<" ~ (parameter ~ ("," ~ sp ~ parameter)*)? ~ ">" }
 // Nullability - ? for nullable, nothing for non-nullable. And for unspecified, ⁉.
 nullability = { ("?" | "⁉")? }
 
-// A named variation may carry an anchor to disambiguate it. An anchor by
-// itself also preserves a reference when a plan is missing its declaration.
-type_variation = { "[" ~ (function_signature ~ anchor? | anchor | "0") ~ "]" }
+// A named variation may carry an anchor to disambiguate it.
+type_variation = { "[" ~ identifier ~ anchor? ~ "]" }
 
 // -- Type Expressions --
 // See <https://substrait.io/types/type_classes/>. These must be lowercase.

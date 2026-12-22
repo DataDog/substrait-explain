@@ -112,7 +112,7 @@ fn parse_type_variation(
     };
     let span = variation.as_span();
     let mut fields = iter_pairs(variation.into_inner());
-    let name = fields.try_pop(Rule::function_signature);
+    let name = fields.pop(Rule::identifier);
     let anchor = fields
         .try_pop(Rule::anchor)
         .map(|pair| unwrap_single_pair(pair).as_str().parse::<u32>())
@@ -120,16 +120,13 @@ fn parse_type_variation(
         .map_err(|error| MessageParseError::invalid("TypeVariation", span, error))?;
     fields.done();
 
-    match name {
-        Some(name) => get_and_validate_anchor(
-            extensions,
-            ExtensionKind::TypeVariation,
-            anchor,
-            name.as_str(),
-            span,
-        ),
-        None => Ok(anchor.unwrap_or(0)),
-    }
+    get_and_validate_anchor(
+        extensions,
+        ExtensionKind::TypeVariation,
+        anchor,
+        name.as_str(),
+        span,
+    )
 }
 
 fn parse_simple_type(

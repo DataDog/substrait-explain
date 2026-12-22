@@ -209,18 +209,17 @@ fn declared_literal_variations_roundtrip() {
     let literal = must_parse(Literal::parse(&ctx.extensions, input), input);
     ctx.options.literal_types = Visibility::Never;
     ctx.options.show_simple_extension_anchors = Visibility::Never;
-    assert_eq!(ctx.textify_no_errors(&literal), "42:i64[#2]");
+    assert_eq!(ctx.textify_no_errors(&literal), "42:i64[packed#2]");
 }
 
 #[test]
-fn undeclared_literal_variation_roundtrips_with_a_diagnostic() {
+fn undeclared_literal_variation_reports_a_missing_reference() {
     let ctx = TestContext::new();
-    let input = "42:i64[#17]";
-    let literal = must_parse(Literal::parse(&ctx.extensions, input), input);
-    assert_eq!(literal.type_variation_reference, 17);
+    let mut literal = must_parse(Literal::parse(&ctx.extensions, "42"), "42");
+    literal.type_variation_reference = 17;
 
     let (rendered, errors) = ctx.textify(&literal);
-    assert_eq!(rendered, input);
+    assert_eq!(rendered, "42:i64[!{type_variation}#17]");
     assert!(matches!(
         errors.0.as_slice(),
         [FormatError::Lookup(MissingReference::MissingAnchor(
@@ -228,10 +227,6 @@ fn undeclared_literal_variation_roundtrips_with_a_diagnostic() {
             17
         ))]
     ));
-    assert_eq!(
-        must_parse(Literal::parse(&ctx.extensions, &rendered), &rendered),
-        literal
-    );
 }
 
 #[test]
@@ -257,8 +252,10 @@ fn typed_null_preserves_an_outer_variation_with_a_diagnostic() {
 
 #[test]
 fn quoted_literal_rejects_an_incompatible_variation_annotation() {
-    let ctx = TestContext::new();
-    let error = Literal::parse(&ctx.extensions, "'x':i64[#17]").unwrap_err();
+    let ctx = TestContext::new()
+        .with_urn(1, "extension:example:storage")
+        .with_type_variation(1, 2, "packed");
+    let error = Literal::parse(&ctx.extensions, "'x':i64[packed]").unwrap_err();
     assert!(
         error.to_string().contains("incompatible type annotation"),
         "{error}"
