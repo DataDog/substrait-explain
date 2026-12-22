@@ -522,9 +522,10 @@ expression_literal := (float / integer / boolean / string) (":" type)?
 #### Type Variations on Literals
 
 Use the same [suffix](#type-variations) on the literal's type, as in
-`42:i64[packed]` or `null:i64?[packed]`. For a typed null, the variation belongs
-to the nested type. A nonzero variation on the protobuf null literal itself
-produces a formatting diagnostic.
+`42:i64[packed]`, `42:i64[packed#2]`, `null:i64?[packed]`, or
+`null:i64?[packed#2]`. For a typed null, the variation belongs to the nested
+type. A nonzero variation on the protobuf null literal itself produces a
+formatting diagnostic.
 
 #### Examples
 
