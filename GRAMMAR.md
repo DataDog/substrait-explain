@@ -238,7 +238,7 @@ and [arguments](#arguments).
   - String literals with type annotations for non-primitive types
   - Examples: `'2023-01-01':date`, `'2023-12-25T14:30:45.123':timestamp`, `'2023-01-01T12:00:00.123456789':precisiontimestamp<9>`, `'14:30:45.123456':precisiontime<6>`, `'5d 3s':interval_day<0>`
 
-All basic literal types (`integer`, `float`, `boolean`, and `string`) are supported, plus `date`, `time`, `timestamp`, `precisiontime`, `precisiontimestamp`, `precisiontimestamptz`, `interval_day`, and typed null literals. Other Substrait literal types (e.g., `interval_year`, `decimal`, `uuid`) are not yet implemented. The deprecated `timestamp_tz` literal is also not yet implemented; use `precisiontimestamptz<6>` instead.
+All basic literal types (`integer`, `float`, `boolean`, and `string`) are supported, plus `date`, `time`, `timestamp`, `precisiontime`, `precisiontimestamp`, `precisiontimestamptz`, `interval_day`, `decimal`, and typed null literals. Other Substrait literal types (e.g., `interval_year` and `uuid`) are not yet implemented. The deprecated `timestamp_tz` literal is also not yet implemented; use `precisiontimestamptz<6>` instead.
 
 #### `interval_day` Typed Literals
 
@@ -285,6 +285,27 @@ Examples:
 Only non-zero components are written on output, since precision travels in the
 type suffix: an interval of 5 days at nanosecond precision is `'5d':interval_day<9>`,
 not `'5d 0ns':interval_day<9>`. An all-zero interval is written `'0s'`.
+
+#### `decimal` Typed Literals
+
+```text
+decimal_literal := string ":" decimal_type
+decimal_value := "-"? digit+ ("." digit*)? ("e" ("+" / "-")? digit+)?
+```
+
+The annotation uses the [decimal type](#decimal-types). The decoded string
+follows `decimal_value`, with an exponent that fits `i64`.
+`'-1.23':decimal<8, 2>` stores the unscaled integer `-123`, precision `8`,
+and scale `2`. A typed null uses `null:decimal?<8, 2>`.
+
+A literal must map exactly to a signed 128-bit unscaled integer. For example,
+`'1.234':decimal<6, 2>` would require rounding and is rejected.
+
+Substrait requires the unscaled integer to fit the declared precision. Explain
+preserves a representable value and reports a diagnostic when it exceeds that
+precision. It uses fixed-point output for scales from 0 through 38 and exponent
+notation for other scales. For example, `'123e2':decimal<3, -2>` stores the
+unscaled integer `123` at scale `-2` and formats with a diagnostic.
 
 ## Types
 
@@ -353,6 +374,20 @@ Root[result]
 ### Compound Types
 
 Compound types follow the same syntax as standard Substrait parameterized types.
+
+#### Decimal Types
+
+```text
+decimal_type := "decimal" nullability? "<" integer "," " "* integer ">"
+```
+
+Precision and scale are required. The nullability marker goes before the
+parameters, as in `decimal?<8, 2>`.
+
+Substrait requires precision from 1 through 38 and scale from 0 through
+precision. Explain accepts any signed 32-bit precision and scale and preserves
+those values when formatting, with a diagnostic for parameters outside the
+Substrait bounds.
 
 #### Precision Time And Timestamp Types
 
@@ -525,8 +560,8 @@ null:date?
 ```
 
 The supported non-primitive literal types are `date`, `time`, `timestamp`,
-`precisiontime`, `precisiontimestamp`, and `precisiontimestamptz`. Other
-Substrait literal types, including `interval_year`, `decimal`, and `uuid`, are
+`precisiontime`, `precisiontimestamp`, `precisiontimestamptz`, and `decimal`.
+Other Substrait literal types, including `interval_year` and `uuid`, are
 not yet implemented. The deprecated `timestamp_tz` literal is also not
 implemented; use `precisiontimestamptz<6>` instead.
 

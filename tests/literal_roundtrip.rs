@@ -166,3 +166,15 @@ Root[statusq]
 "#;
     roundtrip_plan(plan);
 }
+
+#[test]
+fn decimal_literals_roundtrip_in_plan() {
+    roundtrip_plan(
+        r#"
+=== Plan
+Root[result]
+  Project['-0.01':decimal?<6, 2>, null:decimal?<8, 2>]
+    Read[items => id:i64]
+"#,
+    );
+}

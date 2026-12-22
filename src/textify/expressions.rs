@@ -5,7 +5,7 @@ use expr::RexType;
 use substrait::proto::aggregate_function::AggregationInvocation;
 use substrait::proto::expression::field_reference::{ReferenceType, RootReference, RootType};
 use substrait::proto::expression::literal::interval_day_to_second::PrecisionMode;
-use substrait::proto::expression::literal::{IntervalDayToSecond, LiteralType};
+use substrait::proto::expression::literal::{Decimal, IntervalDayToSecond, LiteralType};
 use substrait::proto::expression::window_function::{Bound, BoundsType, bound};
 use substrait::proto::expression::{
     Cast, FieldReference, IfThen, ReferenceSegment, ScalarFunction, WindowFunction, cast,
@@ -20,7 +20,10 @@ use substrait::proto::{
 use super::{PlanError, Scope, Textify, Visibility};
 use crate::extensions::simple::ExtensionKind;
 use crate::precision::SupportedPrecision;
-use crate::textify::types::{Name, NamedAnchor, OutputType, escaped};
+use crate::textify::types::{
+    MAX_DECIMAL_PRECISION, Name, NamedAnchor, OutputType, escaped,
+    report_invalid_decimal_parameters,
+};
 use crate::textify::values::{Value, decode_enum_field};
 
 // …(…) for function call
@@ -306,6 +309,57 @@ fn write_interval_day_to_second_literal<S: Scope, W: fmt::Write>(
     write!(w, "'{}'", escaped(&duration))
 }
 
+fn write_decimal_value<S: Scope, W: fmt::Write>(
+    decimal: &Decimal,
+    ctx: &S,
+    w: &mut W,
+) -> fmt::Result {
+    let Ok(bytes) = <[u8; 16]>::try_from(decimal.value.as_slice()) else {
+        return write!(
+            w,
+            "{}",
+            ctx.failure(PlanError::invalid(
+                "Decimal",
+                Some("literal"),
+                "expected 16 value bytes",
+            ))
+        );
+    };
+
+    report_invalid_decimal_parameters(decimal.precision, decimal.scale, ctx);
+    let unscaled = i128::from_le_bytes(bytes);
+    let digits = unscaled.unsigned_abs().to_string();
+    if (1..=MAX_DECIMAL_PRECISION).contains(&decimal.precision)
+        && digits.len() > decimal.precision as usize
+    {
+        ctx.push_error(
+            PlanError::invalid(
+                "Decimal",
+                Some("value"),
+                format!(
+                    "unscaled value has {} digits but declared precision is {}",
+                    digits.len(),
+                    decimal.precision
+                ),
+            )
+            .into(),
+        );
+    }
+
+    if !(0..=MAX_DECIMAL_PRECISION).contains(&decimal.scale) {
+        return write!(w, "'{unscaled}e{}'", -i64::from(decimal.scale));
+    }
+    let scale = decimal.scale as usize;
+    let sign = if unscaled < 0 { "-" } else { "" };
+    let digits = format!("{digits:0>width$}", width = scale + 1);
+    let (whole, fractional) = digits.split_at(digits.len() - scale);
+    if fractional.is_empty() {
+        write!(w, "'{sign}{whole}'")
+    } else {
+        write!(w, "'{sign}{whole}.{fractional}'")
+    }
+}
+
 /// Write just the value portion of a literal, with no type suffix or
 /// nullability marker.
 ///
@@ -350,7 +404,7 @@ fn write_literal_value<S: Scope, W: fmt::Write>(
         LiteralType::FixedChar(_) => unimplemented_literal("FixedChar", ctx, w),
         LiteralType::VarChar(_) => unimplemented_literal("VarChar", ctx, w),
         LiteralType::FixedBinary(_) => unimplemented_literal("FixedBinary", ctx, w),
-        LiteralType::Decimal(_) => unimplemented_literal("Decimal", ctx, w),
+        LiteralType::Decimal(decimal) => write_decimal_value(decimal, ctx, w),
         LiteralType::PrecisionTime(p) => write_precision_literal(
             "PrecisionTime",
             p.precision,
@@ -409,6 +463,14 @@ fn write_literal_type_suffix<W: fmt::Write>(
         LiteralType::String(_) => ("string", None),
         LiteralType::Binary(_) => ("binary", None),
         LiteralType::Date(_) => ("date", None),
+        LiteralType::Decimal(decimal) => {
+            let marker = if nullable { "?" } else { "" };
+            return write!(
+                w,
+                ":decimal{marker}<{}, {}>",
+                decimal.precision, decimal.scale
+            );
+        }
         #[allow(deprecated)]
         LiteralType::Time(_) => ("time", None),
         #[allow(deprecated)]
