@@ -510,9 +510,28 @@ Substrait literal types, including `interval_year` and `uuid`, are
 not yet implemented. The deprecated `timestamp_tz` literal is also not
 implemented; use `precisiontimestamptz<6>` instead.
 
-### Decimal Literals
+#### Decimal Literals
 
-- `'-1.23':decimal<8, 2>` preserves the signed value, precision, and scale.
+```text
+decimal_type := "decimal" nullability? "<" integer "," " "* integer ">"
+decimal_literal := string ":" decimal_type
+decimal_value := "-"? digit+ ("." digit*)? ("e" ("+" / "-")? digit+)?
+```
+
+The decoded string follows `decimal_value`, with an exponent that fits `i64`.
+`'-1.23':decimal<8, 2>` stores the unscaled integer `-123`, precision `8`,
+and scale `2`. A typed null uses `null:decimal?<8, 2>`.
+
+Precision and scale are signed 32-bit integers. A literal must map exactly to
+a signed 128-bit unscaled integer. For example, `'1.234':decimal<6, 2>` would
+require rounding and is rejected.
+
+Substrait requires precision from 1 through 38, scale from 0 through precision,
+and a coefficient that fits the declared precision. Explain preserves
+representable values outside these bounds and reports diagnostics when
+formatting. It uses fixed-point output for scales from 0 through 38 and exponent
+notation for other scales. For example, `'123e2':decimal<3, -2>` stores the
+unscaled integer `123` at scale `-2` and formats with a diagnostic.
 
 ### Field References
 
