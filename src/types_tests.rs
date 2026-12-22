@@ -1,5 +1,6 @@
 use std::fmt::{Debug, Display};
 
+use substrait::proto::expression::literal::{Decimal, LiteralType};
 use substrait::proto::expression::{FieldReference, Literal, ScalarFunction};
 use substrait::proto::{Expression, Type};
 
@@ -106,6 +107,7 @@ fn test_types() {
     assert_roundtrip::<Type>(&ctx, "interval_day<9>");
     assert_roundtrip::<Type>(&ctx, "interval_day?<6>");
     assert_roundtrip::<Type>(&ctx, "interval_day?<0>");
+    assert_roundtrip::<Type>(&ctx, "decimal?<8, 2>");
     assert_roundtrip::<Type>(&ctx, "uuid");
     assert_roundtrip::<Type>(&ctx, "uuid?");
 
@@ -174,11 +176,113 @@ fn test_expression() {
     assert_roundtrip::<Literal>(&ctx, "'-5d 3s':interval_day<0>");
     assert_roundtrip::<Literal>(&ctx, "'0s':interval_day<0>");
     assert_roundtrip::<Literal>(&ctx, "'5d':interval_day?<6>");
+
+    for input in [
+        "'123':decimal<12, 0>",
+        "'0.0':decimal<1, 1>",
+        "'99999999999999999999999999999999999999':decimal<38, 0>",
+        "'0.00000000000000000000000000000000000001':decimal<38, 38>",
+    ] {
+        assert_roundtrip::<Literal>(&ctx, input);
+    }
+
     roundtrip_parse::<FieldReference>(&ctx, "$1");
     assert_roundtrip::<ScalarFunction>(&ctx, "foo():i64");
     assert_roundtrip::<Expression>(&ctx, "bar(12):i64");
     assert_roundtrip::<Expression>(&ctx, "foo(bar(12:i16, 18):i64, -4:i16):i64");
     assert_roundtrip::<Expression>(&ctx, "foo($2, bar($5, 18):i64, -4:i16):i64");
+}
+
+#[test]
+fn decimal_literal_preserves_protobuf_payload() {
+    let ctx = TestContext::new();
+    let input = "'-12.3':decimal?<8, 3>";
+    let literal = must_parse(Literal::parse(&ctx.extensions, input), input);
+    assert_eq!(
+        literal.literal_type,
+        Some(LiteralType::Decimal(Decimal {
+            value: (-12_300_i128).to_le_bytes().to_vec(),
+            precision: 8,
+            scale: 3,
+        }))
+    );
+
+    let rendered = ctx.textify_no_errors(&literal);
+    assert_eq!(rendered, "'-12.300':decimal?<8, 3>");
+    assert_eq!(
+        must_parse(Literal::parse(&ctx.extensions, &rendered), &rendered),
+        literal
+    );
+}
+
+#[test]
+fn decimal_literals_reject_unrepresentable_values() {
+    let ctx = TestContext::new();
+    for input in [
+        "'1.234':decimal<6, 2>",
+        "'1.2.3':decimal<6, 2>",
+        "'1e2147483647':decimal<38, 0>",
+        "'170141183460469231731687303715884105728':decimal<38, 0>",
+    ] {
+        let error = Literal::parse(&ctx.extensions, input).expect_err(input);
+        assert!(
+            error.to_string().contains("representable at scale"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn decimal_values_roundtrip_with_diagnostics() {
+    let ctx = TestContext::new();
+    for (input, diagnostic) in [
+        (
+            "'-170141183460469231731687303715884105728':decimal<38, 0>",
+            "unscaled value has 39 digits",
+        ),
+        (
+            "'1e2147483648':decimal<1, -2147483648>",
+            "got precision 1 and scale -2147483648",
+        ),
+        (
+            "'1e-2147483647':decimal<1, 2147483647>",
+            "got precision 1 and scale 2147483647",
+        ),
+        ("null:decimal?<39, 2>", "got precision 39 and scale 2"),
+    ] {
+        let literal = must_parse(Literal::parse(&ctx.extensions, input), input);
+        let (text, errors) = ctx.textify(&literal);
+        assert_eq!(text, input);
+        assert_eq!(
+            must_parse(Literal::parse(&ctx.extensions, &text), &text),
+            literal
+        );
+        let [error] = errors.0.as_slice() else {
+            panic!("expected one formatting diagnostic, got {errors:?}");
+        };
+        assert!(error.to_string().contains(diagnostic), "{error}");
+    }
+}
+
+#[test]
+fn decimal_formatter_reports_invalid_value_bytes() {
+    let literal = Literal {
+        literal_type: Some(LiteralType::Decimal(Decimal {
+            value: vec![0; 15],
+            precision: 8,
+            scale: 2,
+        })),
+        nullable: false,
+        type_variation_reference: 0,
+    };
+    let (_, errors) = TestContext::new().textify(&literal);
+    let [error] = errors.0.as_slice() else {
+        panic!("expected one formatting error, got {errors:?}");
+    };
+    assert!(
+        error.to_string().contains("expected 16 value bytes"),
+        "{error}"
+    );
 }
 
 #[test]
