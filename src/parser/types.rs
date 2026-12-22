@@ -281,16 +281,9 @@ fn parse_decimal_type(pair: Pair<Rule>) -> Result<Type, MessageParseError> {
         return Err(MessageParseError::invalid(
             "Decimal",
             span,
-            "invalid precision or scale",
+            "precision and scale must fit in an i32",
         ));
     };
-    if !(1..=38).contains(&precision) || !(0..=precision).contains(&scale) {
-        return Err(MessageParseError::invalid(
-            "Decimal",
-            span,
-            "precision must be 1 through 38 and scale must be 0 through precision",
-        ));
-    }
     Ok(Type {
         kind: Some(Kind::Decimal(proto::r#type::Decimal {
             precision,

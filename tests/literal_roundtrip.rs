@@ -228,6 +228,7 @@ fn decimal_literals_reject_unrepresentable_values() {
     for expression in [
         "'1.234':decimal<6, 2>",
         "'1.2.3':decimal<6, 2>",
+        "'1e2147483647':decimal<38, 0>",
         "'170141183460469231731687303715884105728':decimal<38, 0>",
     ] {
         let error = Parser::parse(&decimal_plan(expression)).expect_err(expression);
@@ -239,14 +240,31 @@ fn decimal_literals_reject_unrepresentable_values() {
 }
 
 #[test]
-fn decimal_literals_reject_invalid_precision_and_scale() {
-    for params in ["0, 0", "39, 2", "3, -1", "3, 4"] {
-        let plan = decimal_plan(&format!("'1':decimal<{params}>"));
-        let error = Parser::parse(&plan).expect_err(params);
-        assert!(
-            error.to_string().contains("precision must be 1 through 38"),
-            "{error}"
-        );
+fn decimal_values_roundtrip_with_diagnostics() {
+    for (expression, diagnostic) in [
+        (
+            "'-170141183460469231731687303715884105728':decimal<38, 0>",
+            "unscaled value has 39 digits",
+        ),
+        (
+            "'1e2147483648':decimal<1, -2147483648>",
+            "got precision 1 and scale -2147483648",
+        ),
+        (
+            "'1e-2147483647':decimal<1, 2147483647>",
+            "got precision 1 and scale 2147483647",
+        ),
+        ("null:decimal?<39, 2>", "got precision 39 and scale 2"),
+    ] {
+        let input = decimal_plan(expression);
+        let plan = Parser::parse(&input).unwrap();
+        let (text, errors) = format(&plan);
+        assert_eq!(text.trim(), input);
+        assert_eq!(Parser::parse(&text).unwrap(), plan);
+        let [error] = errors.as_slice() else {
+            panic!("expected one formatting diagnostic, got {errors:?}");
+        };
+        assert!(error.to_string().contains(diagnostic), "{error}");
     }
 }
 

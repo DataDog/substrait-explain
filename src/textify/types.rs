@@ -11,6 +11,22 @@ use crate::extensions::simple::{CompoundName, ExtensionKind};
 use crate::textify::foundation::{MaybeToken, Visibility};
 
 const NULLABILITY_UNSPECIFIED: &str = "⁉";
+pub(super) const MAX_DECIMAL_PRECISION: i32 = 38;
+
+pub(super) fn report_invalid_decimal_parameters<S: Scope>(precision: i32, scale: i32, ctx: &S) {
+    if !(1..=MAX_DECIMAL_PRECISION).contains(&precision) || !(0..=precision).contains(&scale) {
+        ctx.push_error(
+            PlanError::invalid(
+                "Decimal",
+                Some("precision/scale"),
+                format!(
+                    "expected precision in 1..={MAX_DECIMAL_PRECISION} and scale in 0..=precision, got precision {precision} and scale {scale}"
+                ),
+            )
+            .into(),
+        );
+    }
+}
 
 impl Textify for ptype::Nullability {
     fn name() -> &'static str {
@@ -472,6 +488,7 @@ impl Textify for ptype::Kind {
                 Parameters(&[Some(Parameter::Integer(b.length as i64))]),
             ),
             ptype::Kind::Decimal(d) => {
+                report_invalid_decimal_parameters(d.precision, d.scale, ctx);
                 let p = Parameter::Integer(d.precision as i64);
                 let s = Parameter::Integer(d.scale as i64);
                 textify_type(

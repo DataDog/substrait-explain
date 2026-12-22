@@ -20,7 +20,10 @@ use substrait::proto::{
 use super::{PlanError, Scope, Textify, Visibility};
 use crate::extensions::simple::ExtensionKind;
 use crate::precision::SupportedPrecision;
-use crate::textify::types::{Name, NamedAnchor, OutputType, escaped};
+use crate::textify::types::{
+    MAX_DECIMAL_PRECISION, Name, NamedAnchor, OutputType, escaped,
+    report_invalid_decimal_parameters,
+};
 use crate::textify::values::{Value, decode_enum_field};
 
 // …(…) for function call
@@ -311,24 +314,44 @@ fn write_decimal_value<S: Scope, W: fmt::Write>(
     ctx: &S,
     w: &mut W,
 ) -> fmt::Result {
-    let (Ok(bytes), true) = (
-        <[u8; 16]>::try_from(decimal.value.as_slice()),
-        (1..=38).contains(&decimal.precision) && (0..=decimal.precision).contains(&decimal.scale),
-    ) else {
+    let Ok(bytes) = <[u8; 16]>::try_from(decimal.value.as_slice()) else {
         return write!(
             w,
             "{}",
             ctx.failure(PlanError::invalid(
                 "Decimal",
                 Some("literal"),
-                "expected 16 value bytes and valid precision and scale",
+                "expected 16 value bytes",
             ))
         );
     };
+
+    report_invalid_decimal_parameters(decimal.precision, decimal.scale, ctx);
     let unscaled = i128::from_le_bytes(bytes);
+    let digits = unscaled.unsigned_abs().to_string();
+    if (1..=MAX_DECIMAL_PRECISION).contains(&decimal.precision)
+        && digits.len() > decimal.precision as usize
+    {
+        ctx.push_error(
+            PlanError::invalid(
+                "Decimal",
+                Some("value"),
+                format!(
+                    "unscaled value has {} digits but declared precision is {}",
+                    digits.len(),
+                    decimal.precision
+                ),
+            )
+            .into(),
+        );
+    }
+
+    if !(0..=MAX_DECIMAL_PRECISION).contains(&decimal.scale) {
+        return write!(w, "'{unscaled}e{}'", -i64::from(decimal.scale));
+    }
     let scale = decimal.scale as usize;
     let sign = if unscaled < 0 { "-" } else { "" };
-    let digits = format!("{:0>width$}", unscaled.unsigned_abs(), width = scale + 1);
+    let digits = format!("{digits:0>width$}", width = scale + 1);
     let (whole, fractional) = digits.split_at(digits.len() - scale);
     if fractional.is_empty() {
         write!(w, "'{sign}{whole}'")
