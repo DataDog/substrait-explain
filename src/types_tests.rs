@@ -127,6 +127,38 @@ fn test_types() {
 }
 
 #[test]
+fn rejects_invalid_named_type_variations() {
+    let ctx = TestContext::new()
+        .with_urn(1, "extension:example:storage")
+        .with_urn(2, "extension:example:other_storage")
+        .with_type_variation(1, 2, "packed")
+        .with_type_variation(2, 3, "packed")
+        .with_type_variation(1, 4, "encoded");
+    let kind = ExtensionKind::TypeVariation;
+
+    for (input, expected) in [
+        (
+            "i64[missing]",
+            MissingReference::MissingName(kind, "missing".into()),
+        ),
+        (
+            "i64[packed]",
+            MissingReference::DuplicateName(kind, "packed".into()),
+        ),
+        (
+            "i64[packed#4]",
+            MissingReference::Mismatched(kind, "packed".into(), 4),
+        ),
+    ] {
+        let error = Type::parse(&ctx.extensions, input).unwrap_err();
+        assert!(
+            error.to_string().contains(&expected.to_string()),
+            "{input}: {error}"
+        );
+    }
+}
+
+#[test]
 fn test_expression() {
     let options = OutputOptions::default();
     let mut extensions = SimpleExtensions::default();
