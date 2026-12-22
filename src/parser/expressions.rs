@@ -17,7 +17,7 @@ use substrait::proto::expression::literal::{
 use substrait::proto::expression::window_function::{Bound, BoundsType, bound};
 use substrait::proto::expression::{
     Cast, FieldReference, IfThen, Literal, ReferenceSegment, RexType, ScalarFunction,
-    WindowFunction, cast, reference_segment,
+    SingularOrList, WindowFunction, cast, reference_segment,
 };
 use substrait::proto::function_argument::ArgType;
 use substrait::proto::r#type::{Fp64, I64, Kind, Nullability};
@@ -1255,6 +1255,32 @@ impl ScopedParsePair for Cast {
     }
 }
 
+impl ScopedParsePair for SingularOrList {
+    fn rule() -> Rule {
+        Rule::in_list
+    }
+
+    fn message() -> &'static str {
+        "SingularOrList"
+    }
+
+    fn parse_pair(
+        extensions: &SimpleExtensions,
+        pair: Pair<Rule>,
+    ) -> Result<Self, MessageParseError> {
+        assert_eq!(pair.as_rule(), Self::rule());
+        let mut expressions = pair
+            .into_inner()
+            .map(|pair| Expression::parse_pair(extensions, pair));
+        let value = expressions.next().expect("in_list requires a value")?;
+        let options = expressions.collect::<Result<_, _>>()?;
+        Ok(Self {
+            value: Some(Box::new(value)),
+            options,
+        })
+    }
+}
+
 impl ScopedParsePair for Expression {
     fn rule() -> Rule {
         Rule::expression
@@ -1286,6 +1312,11 @@ impl ScopedParsePair for Expression {
                 rex_type: Some(RexType::IfThen(Box::new(IfThen::parse_pair(
                     extensions, inner,
                 )?))),
+            }),
+            Rule::in_list => Ok(Expression {
+                rex_type: Some(RexType::SingularOrList(Box::new(
+                    SingularOrList::parse_pair(extensions, inner)?,
+                ))),
             }),
             Rule::cast_expression => Ok(Expression {
                 rex_type: Some(RexType::Cast(Box::new(Cast::parse_pair(
