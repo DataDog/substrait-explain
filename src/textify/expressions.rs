@@ -310,9 +310,9 @@ fn write_fixed_char_value<S: Scope, W: fmt::Write>(value: &str, ctx: &S, w: &mut
     if value.is_empty() {
         ctx.push_error(
             PlanError::invalid(
-                "FixedChar",
-                Some("literal"),
-                "expected at least one character",
+                "LiteralType",
+                Some("FixedChar"),
+                "FixedChar literal expected at least one character",
             )
             .into(),
         );

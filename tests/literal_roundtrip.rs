@@ -261,7 +261,7 @@ fn fixed_char_formatter_reports_empty_values() {
     assert!(
         error
             .to_string()
-            .contains("expected at least one character"),
+            .contains("LiteralType: FixedChar literal expected at least one character"),
         "{error}"
     );
 }
