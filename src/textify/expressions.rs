@@ -480,6 +480,20 @@ impl Textify for expr::Literal {
         let has_variation = self.type_variation_reference != 0;
         write_literal_value(lit, has_variation, ctx, w)?;
         if let LiteralType::Null(typ) = lit {
+            let outer_variation = self.type_variation_reference;
+            if outer_variation != 0 {
+                ctx.push_error(
+                    PlanError::invalid(
+                        "LiteralType",
+                        Some("Null"),
+                        format!(
+                            "Typed null must declare its variation on the nested type, found outer variation #{outer_variation}"
+                        ),
+                    )
+                    .into(),
+                );
+                write!(w, "[#{outer_variation}]")?;
+            }
             return write!(w, ":{}", ctx.expect(Some(typ)));
         }
 

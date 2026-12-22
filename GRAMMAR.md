@@ -490,7 +490,7 @@ for a non-null scalar when its type ascription is omitted:
 
 ```text
 expression_literal := (float / integer / boolean / string) (":" type)?
-                    / "null" ":" type
+                    / "null" ("[" anchor "]")? ":" type
 ```
 
 - An unannotated `integer` has type `i64`; an annotation can select another
@@ -505,7 +505,9 @@ expression_literal := (float / integer / boolean / string) (":" type)?
 
 A non-null literal with a type variation includes its type annotation, as in
 `42:i64[packed]`. An undeclared anchor such as `42:i64[#17]` is preserved with
-a formatting diagnostic.
+a formatting diagnostic. A typed null normally declares its variation on its
+nested type (`null:i64?[packed]`). If the protobuf also has an invalid outer
+reference, Explain preserves it with a diagnostic as `null[#17]:i64?[packed]`.
 
 #### Examples
 

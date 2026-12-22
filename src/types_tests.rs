@@ -235,6 +235,27 @@ fn undeclared_literal_variation_roundtrips_with_a_diagnostic() {
 }
 
 #[test]
+fn typed_null_preserves_an_outer_variation_with_a_diagnostic() {
+    let ctx = TestContext::new()
+        .with_urn(1, "extension:example:storage")
+        .with_type_variation(1, 2, "packed");
+    let input = "null:i64?[packed]";
+    let mut literal = must_parse(Literal::parse(&ctx.extensions, input), input);
+    literal.type_variation_reference = 17;
+
+    let (rendered, errors) = ctx.textify(&literal);
+    assert_eq!(rendered, "null[#17]:i64?[packed]");
+    assert!(matches!(
+        errors.0.as_slice(),
+        [FormatError::Format(error)] if error.lookup.as_deref() == Some("Null")
+    ));
+    assert_eq!(
+        must_parse(Literal::parse(&ctx.extensions, &rendered), &rendered),
+        literal
+    );
+}
+
+#[test]
 fn quoted_literal_rejects_an_incompatible_variation_annotation() {
     let ctx = TestContext::new();
     let error = Literal::parse(&ctx.extensions, "'x':i64[#17]").unwrap_err();

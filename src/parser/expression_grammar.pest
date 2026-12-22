@@ -54,8 +54,10 @@ function_signature = @{ identifier ~ (":" ~ argument_signature?)? }
 // Expression Components
 // Field reference
 reference = { "$" ~ integer }
+// A typed null may carry a malformed outer variation reference separately from its type.
+null_literal = { "null" ~ ("[" ~ anchor ~ "]")? }
 // A Substrait literal expression. Its type may be inferred or explicitly ascribed.
-expression_literal = { (float | integer | boolean | string_literal | null) ~ (":" ~ sp ~ type)? }
+expression_literal = { (float | integer | boolean | string_literal | null_literal) ~ (":" ~ sp ~ type)? }
 
 // -- Components for types and functions
 anchor     = { "#" ~ sp ~ integer }
@@ -397,7 +399,7 @@ extension_arguments = { extension_argument ~ (sp ~ "," ~ sp ~ extension_argument
 // Ascribed literals (for example, 2:i16 or '2024-01-01':date) fall through to
 // expression parsing so their Substrait type information is preserved. Bare
 // null is a parameter value; ascribed null falls through to expression parsing.
-parameter_literal = { (float | integer | boolean | string_literal | null) ~ !(":") }
+parameter_literal = { (float | integer | boolean | string_literal | (null ~ !"[")) ~ !(":") }
 
 // Tuples follow the Python/Rust trailing-comma convention to disambiguate from parenthesised
 // expressions.

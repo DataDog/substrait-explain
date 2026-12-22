@@ -364,7 +364,7 @@ fn to_string_literal(
 }
 
 fn to_null_literal(value: Pair<Rule>, typ: Option<Type>) -> Result<Literal, MessageParseError> {
-    assert_eq!(value.as_rule(), Rule::null);
+    assert_eq!(value.as_rule(), Rule::null_literal);
     let typ = typ.ok_or_else(|| {
         MessageParseError::invalid(
             "null_literal_type",
@@ -373,10 +373,22 @@ fn to_null_literal(value: Pair<Rule>, typ: Option<Type>) -> Result<Literal, Mess
         )
     })?;
 
+    let type_variation_reference = value
+        .into_inner()
+        .next()
+        .map(unwrap_single_pair)
+        .map(|anchor| {
+            anchor.as_str().parse::<u32>().map_err(|error| {
+                MessageParseError::invalid("TypeVariation", anchor.as_span(), error)
+            })
+        })
+        .transpose()?
+        .unwrap_or(0);
+
     Ok(Literal {
         literal_type: Some(LiteralType::Null(typ)),
         nullable: false,
-        type_variation_reference: 0,
+        type_variation_reference,
     })
 }
 
@@ -751,7 +763,7 @@ impl ScopedParsePair for Literal {
             Rule::float => to_float_literal(value, typ),
             Rule::boolean => to_boolean_literal(value, typ),
             Rule::string_literal => to_string_literal(value, typ, has_variation),
-            Rule::null => to_null_literal(value, typ),
+            Rule::null_literal => to_null_literal(value, typ),
             _ => unreachable!("Literal unexpected rule: {:?}", value.as_rule()),
         }
     }
