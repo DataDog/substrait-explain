@@ -187,18 +187,18 @@ fn fixed_char_literals_roundtrip() {
 
 #[test]
 fn fixed_char_literals_reject_mismatched_lengths() {
-    for (expression, length) in [
-        ("'a':fixedchar<2>", 2),
-        ("'é!':fixedchar<3>", 3),
-        ("'abc':fixedchar<2>", 2),
-        ("'':fixedchar<1>", 1),
-        ("'':fixedchar<-1>", -1),
+    for (expression, expected_length, actual_length) in [
+        ("'a':fixedchar<2>", 2, 1),
+        ("'é!':fixedchar<3>", 3, 2),
+        ("'abc':fixedchar<2>", 2, 3),
+        ("'':fixedchar<1>", 1, 0),
+        ("'':fixedchar<-1>", -1, 0),
     ] {
         let error = Parser::parse(&fixed_char_plan(expression)).expect_err(expression);
         assert!(
-            error
-                .to_string()
-                .contains(&format!("expected {length} characters")),
+            error.to_string().contains(&format!(
+                "expected {expected_length} characters, got {actual_length}"
+            )),
             "{error}"
         );
     }
