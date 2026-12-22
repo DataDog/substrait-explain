@@ -1546,6 +1546,19 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_nullable_fixed_char_literal() {
+        assert_parses_with(
+            &SimpleExtensions::default(),
+            "'a':fixedchar?<1>",
+            Literal {
+                literal_type: Some(LiteralType::FixedChar("a".into())),
+                nullable: true,
+                type_variation_reference: 0,
+            },
+        );
+    }
+
+    #[test]
     fn test_parse_nullable_float_literal() {
         let extensions = SimpleExtensions::default();
         let expected_fp64 = Literal {
