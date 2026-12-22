@@ -247,7 +247,7 @@ impl<T: Deref<Target = proto::Type>> Textify for OutputType<T> {
     }
 }
 
-struct TypeVariation(u32);
+pub(super) struct TypeVariation(pub(super) u32);
 
 impl Textify for TypeVariation {
     fn name() -> &'static str {
@@ -268,6 +268,11 @@ impl Textify for TypeVariation {
             return write!(w, "[#{anchor}]");
         }
         let name_and_anchor = NamedAnchor::lookup(ctx, ExtensionKind::TypeVariation, anchor);
+        if !name_and_anchor.unique
+            && ctx.options().show_simple_extension_anchors == Visibility::Never
+        {
+            return write!(w, "[#{anchor}]");
+        }
 
         write!(
             w,

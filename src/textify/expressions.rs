@@ -20,7 +20,7 @@ use substrait::proto::{
 use super::{PlanError, Scope, Textify, Visibility};
 use crate::extensions::simple::ExtensionKind;
 use crate::precision::SupportedPrecision;
-use crate::textify::types::{Name, NamedAnchor, OutputType, escaped};
+use crate::textify::types::{Name, NamedAnchor, OutputType, TypeVariation, escaped};
 use crate::textify::values::{Value, decode_enum_field};
 
 // …(…) for function call
@@ -312,6 +312,7 @@ fn write_interval_day_to_second_literal<S: Scope, W: fmt::Write>(
 /// For unimplemented types, writes an error token via `ctx.failure()`.
 fn write_literal_value<S: Scope, W: fmt::Write>(
     lit: &LiteralType,
+    has_variation: bool,
     ctx: &S,
     w: &mut W,
 ) -> fmt::Result {
@@ -319,6 +320,9 @@ fn write_literal_value<S: Scope, W: fmt::Write>(
         LiteralType::Boolean(b) => write!(w, "{b}"),
         LiteralType::I8(i) | LiteralType::I16(i) | LiteralType::I32(i) => write!(w, "{i}"),
         LiteralType::I64(i) => write!(w, "{i}"),
+        // Keep the float token when the display of a whole number omits the decimal point.
+        LiteralType::Fp32(f) if has_variation && f.fract() == 0.0 => write!(w, "{f}.0"),
+        LiteralType::Fp64(f) if has_variation && f.fract() == 0.0 => write!(w, "{f}.0"),
         LiteralType::Fp32(f) => write!(w, "{f}"),
         LiteralType::Fp64(f) => write!(w, "{f}"),
         LiteralType::String(s) => write!(w, "'{}'", s.escape_debug()),
@@ -385,16 +389,13 @@ fn write_literal_value<S: Scope, W: fmt::Write>(
     }
 }
 
-/// The type suffix for a literal, including its nullability marker (e.g.
-/// `"i32"`, `"fp64?"`, `"date"`, `"interval_day?<6>"`).
-///
-/// Nullability is part of the suffix because a parameterized type writes it
-/// before the parameter list (`interval_day?<6>`, not `interval_day<6>?`).
-/// Returns `None` for unimplemented types whose [`write_literal_value`] already
-/// emitted an error token.
-fn write_literal_type_suffix<W: fmt::Write>(
+/// Write the literal's type, nullability, and variation before any parameters.
+/// Unimplemented types already have an error token from [`write_literal_value`].
+fn write_literal_type_suffix<S: Scope, W: fmt::Write>(
     lit: &LiteralType,
     nullable: bool,
+    variation: u32,
+    ctx: &S,
     w: &mut W,
 ) -> fmt::Result {
     // (type name, precision parameter for parameterized types).
@@ -429,6 +430,7 @@ fn write_literal_type_suffix<W: fmt::Write>(
     if nullable {
         write!(w, "?")?;
     }
+    TypeVariation(variation).textify(ctx, w)?;
     if let Some(p) = precision {
         write!(w, "<{p}>")?;
     }
@@ -475,18 +477,20 @@ impl Textify for expr::Literal {
                 ))
             );
         };
-        write_literal_value(lit, ctx, w)?;
-        let show_suffix = match ctx.options().literal_types {
-            Visibility::Never => false,
-            Visibility::Always => true,
-            Visibility::Required => self.nullable || !is_default_for_syntax(lit),
-        };
+        let has_variation = self.type_variation_reference != 0;
+        write_literal_value(lit, has_variation, ctx, w)?;
         if let LiteralType::Null(typ) = lit {
-            write!(w, ":{}", ctx.expect(Some(typ)))?;
-            return Ok(());
+            return write!(w, ":{}", ctx.expect(Some(typ)));
         }
+
+        let show_suffix = has_variation
+            || match ctx.options().literal_types {
+                Visibility::Never => false,
+                Visibility::Always => true,
+                Visibility::Required => self.nullable || !is_default_for_syntax(lit),
+            };
         if show_suffix {
-            write_literal_type_suffix(lit, self.nullable, w)?;
+            write_literal_type_suffix(lit, self.nullable, self.type_variation_reference, ctx, w)?;
         }
         Ok(())
     }

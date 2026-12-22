@@ -44,6 +44,7 @@ pub struct OutputOptions {
     pub read_types: bool,
     /// Show the types for literals. If `Required`, the type is shown for anything other than
     /// `i64`, `fp64`, `boolean`, or `string`.
+    /// A literal with a type variation always includes its type annotation.
     pub literal_types: Visibility,
     /// Show the nullability of types
     pub nullability: bool,

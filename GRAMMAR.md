@@ -503,6 +503,10 @@ expression_literal := (float / integer / boolean / string) (":" type)?
 - A `null` literal requires an explicit type, such as `null:i64?`,
   `null:string?`, or `null:date?`.
 
+A non-null literal with a type variation includes its type annotation, as in
+`42:i64[packed]`. An undeclared anchor such as `42:i64[#17]` is preserved with
+a formatting diagnostic.
+
 #### Examples
 
 ```text

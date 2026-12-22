@@ -4,11 +4,11 @@ use substrait::proto::expression::{FieldReference, Literal, ScalarFunction};
 use substrait::proto::{Expression, Type};
 
 use crate::extensions::SimpleExtensions;
-use crate::extensions::simple::ExtensionKind;
+use crate::extensions::simple::{ExtensionKind, MissingReference};
 use crate::fixtures::TestContext;
 use crate::parser::common::test_support::{Parse, ScopedParse};
-use crate::textify::foundation::ErrorQueue;
-use crate::textify::{OutputOptions, Textify};
+use crate::textify::foundation::{ErrorQueue, FormatError};
+use crate::textify::{OutputOptions, Textify, Visibility};
 
 /// Helper function to parse and check for errors, panicking if either fails
 fn must_parse<T, E: Display>(result: Result<T, E>, input: &str) -> T {
@@ -179,6 +179,69 @@ fn test_expression() {
     assert_roundtrip::<Expression>(&ctx, "bar(12):i64");
     assert_roundtrip::<Expression>(&ctx, "foo(bar(12:i16, 18):i64, -4:i16):i64");
     assert_roundtrip::<Expression>(&ctx, "foo($2, bar($5, 18):i64, -4:i16):i64");
+}
+
+#[test]
+fn declared_literal_variations_roundtrip() {
+    let mut ctx = TestContext::new()
+        .with_urn(1, "extension:example:storage")
+        .with_urn(2, "extension:example:other_storage")
+        .with_type_variation(1, 2, "packed")
+        .with_type_variation(2, 3, "packed");
+
+    for input in [
+        "42:i64[packed#2]",
+        "1.0:fp64[packed#2]",
+        "'x':string?[packed#2]",
+        "'12:34:56.123':precisiontime[packed#2]<3>",
+    ] {
+        let literal = must_parse(Literal::parse(&ctx.extensions, input), input);
+        assert_eq!(literal.type_variation_reference, 2, "{input}");
+        let rendered = ctx.textify_no_errors(&literal);
+        assert_eq!(rendered, input);
+        assert_eq!(
+            must_parse(Literal::parse(&ctx.extensions, &rendered), &rendered),
+            literal
+        );
+    }
+
+    let input = "42:i64[packed#2]";
+    let literal = must_parse(Literal::parse(&ctx.extensions, input), input);
+    ctx.options.literal_types = Visibility::Never;
+    ctx.options.show_simple_extension_anchors = Visibility::Never;
+    assert_eq!(ctx.textify_no_errors(&literal), "42:i64[#2]");
+}
+
+#[test]
+fn undeclared_literal_variation_roundtrips_with_a_diagnostic() {
+    let ctx = TestContext::new();
+    let input = "42:i64[#17]";
+    let literal = must_parse(Literal::parse(&ctx.extensions, input), input);
+    assert_eq!(literal.type_variation_reference, 17);
+
+    let (rendered, errors) = ctx.textify(&literal);
+    assert_eq!(rendered, input);
+    assert!(matches!(
+        errors.0.as_slice(),
+        [FormatError::Lookup(MissingReference::MissingAnchor(
+            ExtensionKind::TypeVariation,
+            17
+        ))]
+    ));
+    assert_eq!(
+        must_parse(Literal::parse(&ctx.extensions, &rendered), &rendered),
+        literal
+    );
+}
+
+#[test]
+fn quoted_literal_rejects_an_incompatible_variation_annotation() {
+    let ctx = TestContext::new();
+    let error = Literal::parse(&ctx.extensions, "'x':i64[#17]").unwrap_err();
+    assert!(
+        error.to_string().contains("incompatible type annotation"),
+        "{error}"
+    );
 }
 
 #[test]
