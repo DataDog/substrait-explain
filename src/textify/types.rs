@@ -247,7 +247,7 @@ impl<T: Deref<Target = proto::Type>> Textify for OutputType<T> {
     }
 }
 
-pub(super) struct TypeVariation(pub(super) u32);
+pub struct TypeVariation(pub u32);
 
 impl Textify for TypeVariation {
     fn name() -> &'static str {
