@@ -8,9 +8,10 @@
 use std::fmt;
 
 use crate::FormatError;
+use crate::escaping::escape;
 use crate::extensions::{Expr, ExtensionArgs, ExtensionColumn, ExtensionValue, TupleValue};
 use crate::textify::foundation::{Scope, Textify};
-use crate::textify::types::{Name, escaped};
+use crate::textify::types::Name;
 
 impl Textify for TupleValue {
     fn name() -> &'static str {
@@ -36,7 +37,7 @@ impl Textify for ExtensionValue {
 
     fn textify<S: Scope, W: fmt::Write>(&self, ctx: &S, w: &mut W) -> fmt::Result {
         match self {
-            ExtensionValue::String(s) => write!(w, "'{}'", escaped(s)),
+            ExtensionValue::String(s) => write!(w, "'{}'", escape(s, '\'')),
             ExtensionValue::Integer(i) => write!(w, "{i}"),
             ExtensionValue::Float(f) => write!(w, "{f}"),
             ExtensionValue::Boolean(b) => write!(w, "{b}"),

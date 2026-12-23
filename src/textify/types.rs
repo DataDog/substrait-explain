@@ -7,6 +7,7 @@ use substrait::proto::r#type::{self as ptype};
 
 use super::foundation::{NONSPECIFIC, Scope};
 use super::{PlanError, Textify};
+use crate::escaping::escape;
 use crate::extensions::simple::{CompoundName, ExtensionKind};
 use crate::textify::foundation::{MaybeToken, Visibility};
 
@@ -61,11 +62,6 @@ pub fn is_identifer(s: &str) -> bool {
     true
 }
 
-/// Escape a string for use in a literal or quoted identifier.
-pub fn escaped(s: &str) -> impl fmt::Display + fmt::Debug {
-    s.escape_debug()
-}
-
 /// The name of a something to be represented. It will be displayed on its own
 /// if the string is a proper identifier, or in double quotes if it is not.
 #[derive(Debug, Copy, Clone)]
@@ -76,7 +72,7 @@ impl<'a> fmt::Display for Name<'a> {
         if is_identifer(self.0) {
             write!(f, "{}", self.0)
         } else {
-            write!(f, "\"{}\"", escaped(self.0))
+            write!(f, "\"{}\"", escape(self.0, '"'))
         }
     }
 }

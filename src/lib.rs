@@ -4,6 +4,7 @@
 #[cfg(doc)]
 pub use extensions::{AnyConvertible, ArgsAccess, Explainable, ExtensionRegistry};
 
+mod escaping;
 pub mod extensions;
 pub mod grammar;
 mod parser;

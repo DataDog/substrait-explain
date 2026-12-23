@@ -8,6 +8,7 @@ use pest_derive::Parser as PestDeriveParser;
 use substrait::proto::sort_field::SortDirection;
 use thiserror::Error;
 
+use crate::escaping::unescape;
 use crate::extensions::SimpleExtensions;
 use crate::extensions::simple::MissingReference;
 
@@ -87,69 +88,44 @@ pub(crate) fn unwrap_single_pair(pair: Pair<Rule>) -> Pair<Rule> {
     pair
 }
 
-/// Unescapes a quoted string literal, handling escape sequences.
-///
-/// # Arguments
-/// * `pair` - The pest pair containing the string to unescape (must be Rule::string_literal or Rule::quoted_name).
-///
-/// # Returns
-/// * `String` with the unescaped contents.
+/// The text between the quotes of a string literal or quoted name.
 ///
 /// # Panics
-/// Panics if the rule is not `string_literal` or `quoted_name` (this should never happen
-/// if the pest grammar is working correctly).
-///
-pub(crate) fn unescape_string(pair: Pair<Rule>) -> String {
-    let s = pair.as_str();
-
-    // Determine opener/closer based on rule type
-    let (opener, closer) = match pair.as_rule() {
-        Rule::string_literal => ('\'', '\''),
-        Rule::quoted_name => ('"', '"'),
-        _ => panic!(
-            "unescape_string called with unexpected rule: {:?}",
-            pair.as_rule()
-        ),
+/// Panics if the rule is not `string_literal` or `quoted_name`.
+fn quoted_contents<'a>(pair: &Pair<'a, Rule>) -> &'a str {
+    let quote = match pair.as_rule() {
+        Rule::string_literal => '\'',
+        Rule::quoted_name => '"',
+        rule => panic!("expected a quoted string, got {rule:?}"),
     };
+    pair.as_str()
+        .strip_prefix(quote)
+        .and_then(|s| s.strip_suffix(quote))
+        .expect("the grammar puts quotes around strings and quoted names")
+}
 
-    let mut result = String::new();
-    let mut chars = s.chars();
-    let first = chars.next().expect("Empty string literal");
-
-    assert_eq!(
-        first, opener,
-        "Expected opening quote '{opener}', got '{first}'"
-    );
-
-    // Skip the opening quote
-    while let Some(c) = chars.next() {
-        match c {
-            c if c == closer => {
-                // Skip the closing quote, and assert that there are no more characters.
-                assert_eq!(
-                    chars.next(),
-                    None,
-                    "Unexpected characters after closing quote"
-                );
-                break;
-            }
-            '\\' => {
-                let next = chars
-                    .next()
-                    .expect("Incomplete escape sequence at end of string");
-                match next {
-                    'n' => result.push('\n'),
-                    't' => result.push('\t'),
-                    'r' => result.push('\r'),
-                    // For all other characters (especially `"`, `'`, and `\`), we just
-                    // push the character.
-                    _ => result.push(next),
-                }
-            }
-            _ => result.push(c),
-        }
+/// Reject unknown escapes in every string literal and quoted name of a parsed
+/// line, so that [`unescape_string`] cannot fail later.
+pub(crate) fn check_escapes(pairs: Pairs<'_, Rule>) -> Result<(), MessageParseError> {
+    for pair in pairs.flatten() {
+        let message = match pair.as_rule() {
+            Rule::string_literal => "string",
+            Rule::quoted_name => "quoted name",
+            _ => continue,
+        };
+        unescape(quoted_contents(&pair))
+            .map_err(|e| MessageParseError::invalid(message, pair.as_span(), e))?;
     }
-    result
+    Ok(())
+}
+
+/// Unescapes a quoted string literal or quoted name.
+///
+/// # Panics
+/// Panics if the rule is not `string_literal` or `quoted_name`, or if the text
+/// holds an unknown escape: [`check_escapes`] must have accepted the line.
+pub(crate) fn unescape_string(pair: Pair<Rule>) -> String {
+    unescape(quoted_contents(&pair)).expect("escapes are checked when the line is parsed")
 }
 
 // A trait for converting a pest::iterators::Pair<Rule> into a Rust type. This
