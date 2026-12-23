@@ -374,11 +374,11 @@ fn test_extension_string_escaping_roundtrip() {
     let mut registry = ExtensionRegistry::new();
     registry.register_relation::<UserTableConfig>().unwrap();
 
-    // String with escaped single quote and backslash
+    // Only the enclosing quote is escaped, so `"` stays as it is
     let plan_text = r#"
 === Plan
 Root[result]
-  ExtensionLeaf:UserTable[name='it\'s a \"test\\path', version=1, temp=false => col:string]
+  ExtensionLeaf:UserTable[name='it\'s a "test\\path"\n\0 👩', version=1, temp=false => col:string]
 "#;
 
     let parser = Parser::new().with_extension_registry(registry.clone());
@@ -389,6 +389,12 @@ Root[result]
     let (formatted, errors) = format_with_registry(&plan, &Default::default(), &registry);
     assert!(errors.is_empty(), "Unexpected errors: {errors:?}");
     assert_eq!(formatted.trim(), plan_text.trim());
+
+    let error = Parser::new()
+        .with_extension_registry(registry)
+        .parse_plan(&plan_text.replace("\\n", "\\."))
+        .expect_err("unknown escape");
+    assert!(error.to_string().contains(r"unknown escape \."), "{error}");
 }
 
 // ---------------------------------------------------------------------------

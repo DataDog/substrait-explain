@@ -17,7 +17,7 @@ use substrait::proto::{
 use crate::extensions::any::Any;
 use crate::extensions::{AddendumKind, ExtensionRegistry, SimpleExtensions, simple};
 use crate::parser::chunks::ChunkCursor;
-use crate::parser::common::{MessageParseError, ParsePair, ScopedParsePair};
+use crate::parser::common::{MessageParseError, ParsePair, ScopedParsePair, check_escapes};
 use crate::parser::errors::{ParseContext, ParseError, ParseResult};
 use crate::parser::expressions::Name;
 use crate::parser::extensions::{
@@ -106,6 +106,9 @@ impl<'a> LineNode<'a> {
                 )
             })?;
 
+        check_escapes(pairs.clone())
+            .map_err(|e| ParseError::Plan(ParseContext::new(line_no, line.to_string()), e))?;
+
         let outer = pairs.next().unwrap();
         assert!(pairs.next().is_none()); // Should be exactly one pair
         let inner = unwrap_single_pair(outer);
@@ -136,6 +139,9 @@ impl<'a> LineNode<'a> {
                 MessageParseError::new("top_level_relation", ErrorKind::Syntax, Box::new(e)),
             )
         })?;
+
+        check_escapes(pairs.clone())
+            .map_err(|e| ParseError::Plan(ParseContext::new(line_no, line.to_string()), e))?;
 
         let outer = pairs.next().unwrap();
         assert!(pairs.next().is_none());
