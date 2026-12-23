@@ -312,7 +312,6 @@ fn write_interval_day_to_second_literal<S: Scope, W: fmt::Write>(
 /// For unimplemented types, writes an error token via `ctx.failure()`.
 fn write_literal_value<S: Scope, W: fmt::Write>(
     lit: &LiteralType,
-    has_variation: bool,
     ctx: &S,
     w: &mut W,
 ) -> fmt::Result {
@@ -320,9 +319,6 @@ fn write_literal_value<S: Scope, W: fmt::Write>(
         LiteralType::Boolean(b) => write!(w, "{b}"),
         LiteralType::I8(i) | LiteralType::I16(i) | LiteralType::I32(i) => write!(w, "{i}"),
         LiteralType::I64(i) => write!(w, "{i}"),
-        // Keep the float token when the display of a whole number omits the decimal point.
-        LiteralType::Fp32(f) if has_variation && f.fract() == 0.0 => write!(w, "{f}.0"),
-        LiteralType::Fp64(f) if has_variation && f.fract() == 0.0 => write!(w, "{f}.0"),
         LiteralType::Fp32(f) => write!(w, "{f}"),
         LiteralType::Fp64(f) => write!(w, "{f}"),
         LiteralType::String(s) => write!(w, "'{}'", s.escape_debug()),
@@ -477,8 +473,7 @@ impl Textify for expr::Literal {
                 ))
             );
         };
-        let has_variation = self.type_variation_reference != 0;
-        write_literal_value(lit, has_variation, ctx, w)?;
+        write_literal_value(lit, ctx, w)?;
         if let LiteralType::Null(typ) = lit {
             let outer_variation = self.type_variation_reference;
             if outer_variation != 0 {
@@ -496,7 +491,7 @@ impl Textify for expr::Literal {
             return write!(w, ":{}", ctx.expect(Some(typ)));
         }
 
-        let show_suffix = has_variation
+        let show_suffix = self.type_variation_reference != 0
             || match ctx.options().literal_types {
                 Visibility::Never => false,
                 Visibility::Always => true,

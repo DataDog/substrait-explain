@@ -224,7 +224,7 @@ fn declared_literal_variations_roundtrip() {
 
     for input in [
         "42:i64[packed#2]",
-        "1.0:fp64[packed#2]",
+        "1.5:fp64[packed#2]",
         "'x':string?[packed#2]",
         "'12:34:56.123':precisiontime[packed#2]<3>",
     ] {
