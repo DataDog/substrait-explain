@@ -18,9 +18,10 @@ use substrait::proto::{
 };
 
 use super::{PlanError, Scope, Textify, Visibility};
+use crate::escaping::escape;
 use crate::extensions::simple::ExtensionKind;
 use crate::precision::SupportedPrecision;
-use crate::textify::types::{Name, NamedAnchor, OutputType, escaped};
+use crate::textify::types::{Name, NamedAnchor, OutputType};
 use crate::textify::values::{Value, decode_enum_field};
 
 // …(…) for function call
@@ -108,7 +109,7 @@ fn write_precision_literal<S: Scope, W: fmt::Write>(
             if precision == 12 {
                 ctx.push_error(picosecond_truncation_warning(variant).into());
             }
-            write!(w, "'{}'", escaped(&s))
+            write!(w, "'{}'", escape(&s, '\''))
         }
         Err(e) => write!(w, "{}", ctx.failure(e.into_plan_error(variant, precision))),
     }
@@ -303,7 +304,7 @@ fn write_interval_day_to_second_literal<S: Scope, W: fmt::Write>(
         parts.join(" ")
     };
 
-    write!(w, "'{}'", escaped(&duration))
+    write!(w, "'{}'", escape(&duration, '\''))
 }
 
 /// Write just the value portion of a literal, with no type suffix or
@@ -321,10 +322,10 @@ fn write_literal_value<S: Scope, W: fmt::Write>(
         LiteralType::I64(i) => write!(w, "{i}"),
         LiteralType::Fp32(f) => write!(w, "{f}"),
         LiteralType::Fp64(f) => write!(w, "{f}"),
-        LiteralType::String(s) => write!(w, "'{}'", s.escape_debug()),
+        LiteralType::String(s) => write!(w, "'{}'", escape(s, '\'')),
         LiteralType::Binary(items) => textify_binary(items, ctx, w),
         LiteralType::Date(days) => {
-            write!(w, "'{}'", escaped(&days_to_date_string(*days)))
+            write!(w, "'{}'", escape(&days_to_date_string(*days), '\''))
         }
         #[allow(deprecated)]
         LiteralType::Time(microseconds) => write_precision_literal(
