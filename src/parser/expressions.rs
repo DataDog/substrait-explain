@@ -207,7 +207,11 @@ fn to_boolean_literal(value: Pair<Rule>, typ: Option<Type>) -> Result<Literal, M
     })
 }
 
-fn to_string_literal(value: Pair<Rule>, typ: Option<Type>) -> Result<Literal, MessageParseError> {
+fn to_string_literal(
+    value: Pair<Rule>,
+    typ: Option<Type>,
+    has_variation: bool,
+) -> Result<Literal, MessageParseError> {
     assert_eq!(value.as_rule(), Rule::string_literal);
     let string_value = unescape_string(value.clone());
 
@@ -229,6 +233,11 @@ fn to_string_literal(value: Pair<Rule>, typ: Option<Type>) -> Result<Literal, Me
     };
 
     match &kind {
+        Kind::String(ty) => Ok(Literal {
+            literal_type: Some(LiteralType::String(string_value)),
+            nullable: ty.nullability != Nullability::Required as i32,
+            type_variation_reference: ty.type_variation_reference,
+        }),
         Kind::Date(d) => {
             // Parse date in ISO 8601 format: YYYY-MM-DD
             let date_days = parse_date_to_days(&string_value, value.as_span())?;
@@ -338,6 +347,11 @@ fn to_string_literal(value: Pair<Rule>, typ: Option<Type>) -> Result<Literal, Me
                 type_variation_reference: pt.type_variation_reference,
             })
         }
+        _ if has_variation => Err(MessageParseError::invalid(
+            "LiteralType",
+            value.as_span(),
+            "cannot apply a type variation from an incompatible type annotation to a quoted literal",
+        )),
         _ => {
             // For other types, treat as string
             Ok(Literal {
@@ -720,17 +734,23 @@ impl ScopedParsePair for Literal {
         assert_eq!(pair.as_rule(), Self::rule());
         let mut pairs = pair.into_inner();
         let value = pairs.next().unwrap(); // First item is always the value
-        let typ = pairs.next(); // Second item is optional type
+        let annotation = pairs.next(); // Second item is optional type
         assert!(pairs.next().is_none());
-        let typ = match typ {
-            Some(t) => Some(Type::parse_pair(extensions, t)?),
-            None => None,
-        };
+        let has_variation = value.as_rule() == Rule::string_literal
+            && annotation.as_ref().is_some_and(|ty| {
+                ty.clone()
+                    .into_inner()
+                    .flatten()
+                    .any(|field| field.as_rule() == Rule::type_variation)
+            });
+        let typ = annotation
+            .map(|ty| Type::parse_pair(extensions, ty))
+            .transpose()?;
         match value.as_rule() {
             Rule::integer => to_int_literal(value, typ),
             Rule::float => to_float_literal(value, typ),
             Rule::boolean => to_boolean_literal(value, typ),
-            Rule::string_literal => to_string_literal(value, typ),
+            Rule::string_literal => to_string_literal(value, typ, has_variation),
             Rule::null => to_null_literal(value, typ),
             _ => unreachable!("Literal unexpected rule: {:?}", value.as_rule()),
         }

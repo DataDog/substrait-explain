@@ -20,7 +20,7 @@ use substrait::proto::{
 use super::{PlanError, Scope, Textify, Visibility};
 use crate::extensions::simple::ExtensionKind;
 use crate::precision::SupportedPrecision;
-use crate::textify::types::{Name, NamedAnchor, OutputType, escaped};
+use crate::textify::types::{Name, NamedAnchor, OutputType, TypeVariation, escaped};
 use crate::textify::values::{Value, decode_enum_field};
 
 // …(…) for function call
@@ -385,16 +385,13 @@ fn write_literal_value<S: Scope, W: fmt::Write>(
     }
 }
 
-/// The type suffix for a literal, including its nullability marker (e.g.
-/// `"i32"`, `"fp64?"`, `"date"`, `"interval_day?<6>"`).
-///
-/// Nullability is part of the suffix because a parameterized type writes it
-/// before the parameter list (`interval_day?<6>`, not `interval_day<6>?`).
-/// Returns `None` for unimplemented types whose [`write_literal_value`] already
-/// emitted an error token.
-fn write_literal_type_suffix<W: fmt::Write>(
+/// Write the literal's type, nullability, and variation before any parameters.
+/// Unimplemented types already have an error token from [`write_literal_value`].
+fn write_literal_type_suffix<S: Scope, W: fmt::Write>(
     lit: &LiteralType,
     nullable: bool,
+    variation: u32,
+    ctx: &S,
     w: &mut W,
 ) -> fmt::Result {
     // (type name, precision parameter for parameterized types).
@@ -429,6 +426,7 @@ fn write_literal_type_suffix<W: fmt::Write>(
     if nullable {
         write!(w, "?")?;
     }
+    TypeVariation(variation).textify(ctx, w)?;
     if let Some(p) = precision {
         write!(w, "<{p}>")?;
     }
@@ -476,17 +474,31 @@ impl Textify for expr::Literal {
             );
         };
         write_literal_value(lit, ctx, w)?;
-        let show_suffix = match ctx.options().literal_types {
-            Visibility::Never => false,
-            Visibility::Always => true,
-            Visibility::Required => self.nullable || !is_default_for_syntax(lit),
-        };
         if let LiteralType::Null(typ) = lit {
-            write!(w, ":{}", ctx.expect(Some(typ)))?;
-            return Ok(());
+            let outer_variation = self.type_variation_reference;
+            if outer_variation != 0 {
+                ctx.push_error(
+                    PlanError::invalid(
+                        "LiteralType",
+                        Some("Null"),
+                        format!(
+                            "Typed null must declare its variation on the nested type, found outer variation #{outer_variation}"
+                        ),
+                    )
+                    .into(),
+                );
+            }
+            return write!(w, ":{}", ctx.expect(Some(typ)));
         }
+
+        let show_suffix = self.type_variation_reference != 0
+            || match ctx.options().literal_types {
+                Visibility::Never => false,
+                Visibility::Always => true,
+                Visibility::Required => self.nullable || !is_default_for_syntax(lit),
+            };
         if show_suffix {
-            write_literal_type_suffix(lit, self.nullable, w)?;
+            write_literal_type_suffix(lit, self.nullable, self.type_variation_reference, ctx, w)?;
         }
         Ok(())
     }
