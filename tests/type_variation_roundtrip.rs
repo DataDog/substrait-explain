@@ -32,8 +32,8 @@ fn extension_read_schema_roundtrips_with_a_variation() {
 }
 
 #[test]
-fn rejects_bare_variation_suffixes_and_out_of_range_anchors() {
-    for suffix in ["[#2]", "[#0]", "[0]", "[packed#4294967296]"] {
+fn rejects_zero_variation_suffixes_and_out_of_range_anchors() {
+    for suffix in ["[#0]", "[0]", "[packed#4294967296]"] {
         let input = format!("{EXTENSIONS}\n\n=== Plan\nRoot[x]\n  Read[items => x:i64{suffix}]");
         assert!(Parser::parse(&input).is_err(), "{suffix}");
     }

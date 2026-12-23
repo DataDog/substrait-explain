@@ -246,13 +246,14 @@ fn declared_literal_variations_roundtrip() {
 }
 
 #[test]
-fn undeclared_literal_variation_reports_a_missing_reference() {
+fn undeclared_literal_variation_roundtrips_with_a_diagnostic() {
     let ctx = TestContext::new();
     let mut literal = must_parse(Literal::parse(&ctx.extensions, "42"), "42");
     literal.type_variation_reference = 17;
 
     let (rendered, errors) = ctx.textify(&literal);
-    assert_eq!(rendered, "42:i64[!{type_variation}#17]");
+    assert_eq!(rendered, "42:i64[#17]");
+    assert_eq!(Literal::parse(&ctx.extensions, &rendered).unwrap(), literal);
     assert!(matches!(
         errors.0.as_slice(),
         [FormatError::Lookup(MissingReference::MissingAnchor(

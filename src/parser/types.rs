@@ -112,7 +112,7 @@ fn parse_type_variation(
     };
     let span = variation.as_span();
     let mut fields = iter_pairs(variation.into_inner());
-    let name = fields.pop(Rule::identifier);
+    let name = fields.try_pop(Rule::identifier);
     let anchor = fields
         .try_pop(Rule::anchor)
         .map(|pair| unwrap_single_pair(pair).as_str().parse::<u32>())
@@ -120,6 +120,15 @@ fn parse_type_variation(
         .map_err(|error| MessageParseError::invalid("TypeVariation", span, error))?;
     fields.done();
 
+    let Some(name) = name else {
+        return anchor.filter(|&anchor| anchor != 0).ok_or_else(|| {
+            MessageParseError::invalid(
+                "TypeVariation",
+                span,
+                "omit the suffix for the system-preferred variation",
+            )
+        });
+    };
     get_and_validate_anchor(
         extensions,
         ExtensionKind::TypeVariation,

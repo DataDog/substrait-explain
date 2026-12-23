@@ -316,7 +316,7 @@ as in `i64?[packed]` and `list[packed#2]<i64>`.
 #### Syntax
 
 ```text
-type_variation := "[" identifier anchor? "]"
+type_variation := "[" (identifier anchor? / anchor) "]"
 ```
 
 `[packed]` resolves a unique name in the plan's `Type Variations` section.
@@ -324,10 +324,13 @@ type_variation := "[" identifier anchor? "]"
 stores the anchor as a `uint32`. Omit the suffix for the system-preferred
 variation (anchor `0`).
 
+`[#17]` stores the nonzero anchor directly. If anchor `17` has no declaration,
+formatting emits `[#17]` and reports a missing-reference diagnostic. Parsing
+that output restores `type_variation_reference: 17` in the protobuf and
+leaves the declaration absent.
+
 Parsing rejects unknown names, ambiguous names without an anchor, and
-name-and-anchor pairs without a matching declaration. When a protobuf plan
-references an undeclared anchor, formatting reports a missing-reference
-diagnostic.
+name-and-anchor pairs without a matching declaration.
 
 ### Simple Types
 

@@ -261,9 +261,12 @@ impl Textify for TypeVariation {
             return Ok(());
         }
         let name_and_anchor = NamedAnchor::lookup(ctx, ExtensionKind::TypeVariation, anchor);
+        let Ok(name) = &name_and_anchor.name.0 else {
+            // The lookup already recorded the diagnostic.
+            return write!(w, "[#{anchor}]");
+        };
         if !name_and_anchor.unique
             && ctx.options().show_simple_extension_anchors == Visibility::Never
-            && let Ok(name) = &name_and_anchor.name.0
         {
             return write!(w, "[{}#{anchor}]", name.base());
         }
@@ -708,6 +711,7 @@ mod tests {
     use super::*;
     use crate::extensions::simple::{ExtensionKind, MissingReference};
     use crate::fixtures::TestContext;
+    use crate::parser::common::test_support::ScopedParse;
     use crate::textify::foundation::{ErrorQueue, FormatError};
 
     #[test]
@@ -769,7 +773,8 @@ mod tests {
             })),
         };
         let (s, errs) = ctx.textify(&t);
-        assert_eq!(s, "boolean?[!{type_variation}#200]");
+        assert_eq!(s, "boolean?[#200]");
+        assert_eq!(proto::Type::parse(&ctx.extensions, &s).unwrap(), t);
         let err = errs.first();
         let (&k, &a) = match err {
             FormatError::Lookup(MissingReference::MissingAnchor(k, a)) => (k, a),
