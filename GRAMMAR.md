@@ -515,6 +515,9 @@ implemented; use `precisiontimestamptz<6>` instead.
 
 - `[10, 20]?` is a nullable list. Elements keep their own literal types.
 - `[]:list?<i64>` carries the element type and nullability of a typed empty list.
+- `[]?:list<i64>` preserves the outer protobuf nullable flag on a typed empty
+  list. Formatting reports a diagnostic because Substrait takes nullability
+  from the nested list type.
 
 ### Field References
 

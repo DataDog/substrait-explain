@@ -12,7 +12,7 @@ use substrait::proto::expression::{
     reference_segment,
 };
 use substrait::proto::function_argument::ArgType;
-use substrait::proto::r#type::Kind;
+use substrait::proto::r#type::{Kind, List as ListType};
 use substrait::proto::{
     AggregateFunction, AggregationPhase, Expression, FunctionArgument, FunctionOption, Type,
     expression as expr,
@@ -463,6 +463,29 @@ fn report_mixed_scalar_list_types<S: Scope>(values: &[expr::Literal], ctx: &S) {
     }
 }
 
+fn write_empty_list_type<S: Scope, W: fmt::Write>(
+    list: &ListType,
+    outer_nullable: bool,
+    ctx: &S,
+    w: &mut W,
+) -> fmt::Result {
+    if outer_nullable {
+        ctx.push_error(
+            PlanError::invalid(
+                "LiteralType",
+                Some("EmptyList.nullable"),
+                "Substrait ignores the outer nullable flag on typed empty lists",
+            )
+            .into(),
+        );
+        write!(w, "?")?;
+    }
+    let typ = Type {
+        kind: Some(Kind::List(Box::new(list.clone()))),
+    };
+    write!(w, ":{}", ctx.display(&typ))
+}
+
 /// Write the scalar type suffix, with nullability before any precision.
 fn write_literal_type_suffix<W: fmt::Write>(
     lit: &LiteralType,
@@ -532,10 +555,7 @@ impl Textify for expr::Literal {
         match lit {
             LiteralType::Null(typ) => return write!(w, ":{}", ctx.display(typ)),
             LiteralType::EmptyList(list) => {
-                let typ = Type {
-                    kind: Some(Kind::List(Box::new(list.clone()))),
-                };
-                return write!(w, ":{}", ctx.display(&typ));
+                return write_empty_list_type(list, self.nullable, ctx, w);
             }
             LiteralType::List(_) if self.nullable => return write!(w, "?"),
             _ => {}

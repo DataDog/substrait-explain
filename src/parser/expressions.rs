@@ -721,7 +721,7 @@ fn to_list_literal(
         .collect::<Result<Vec<_>, _>>()?;
 
     let literal_type = match typ.and_then(|ty| ty.kind) {
-        Some(Kind::List(list)) if values.is_empty() && !nullable => LiteralType::EmptyList(*list),
+        Some(Kind::List(list)) if values.is_empty() => LiteralType::EmptyList(*list),
         Some(_) => {
             return Err(MessageParseError::invalid(
                 "List",

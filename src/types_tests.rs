@@ -1,13 +1,15 @@
 use std::fmt::{Debug, Display};
 
+use substrait::proto::expression::literal::LiteralType;
 use substrait::proto::expression::{FieldReference, Literal, ScalarFunction};
+use substrait::proto::r#type::{List, Nullability};
 use substrait::proto::{Expression, Type};
 
 use crate::extensions::SimpleExtensions;
 use crate::extensions::simple::ExtensionKind;
-use crate::fixtures::TestContext;
+use crate::fixtures::{TestContext, parse_type};
 use crate::parser::common::test_support::{Parse, ScopedParse};
-use crate::textify::foundation::ErrorQueue;
+use crate::textify::foundation::{ErrorQueue, FormatError, FormatErrorType};
 use crate::textify::{OutputOptions, Textify};
 
 /// Helper function to parse and check for errors, panicking if either fails
@@ -179,6 +181,37 @@ fn test_expression() {
     assert_roundtrip::<Expression>(&ctx, "bar(12):i64");
     assert_roundtrip::<Expression>(&ctx, "foo(bar(12:i16, 18):i64, -4:i16):i64");
     assert_roundtrip::<Expression>(&ctx, "foo($2, bar($5, 18):i64, -4:i16):i64");
+}
+
+#[test]
+fn typed_empty_list_preserves_outer_nullability() {
+    let ctx = TestContext::new();
+    for (nullability, expected) in [
+        (Nullability::Required, "[]?:list<i64>"),
+        (Nullability::Nullable, "[]?:list?<i64>"),
+    ] {
+        let original = Literal {
+            literal_type: Some(LiteralType::EmptyList(List {
+                r#type: Some(Box::new(parse_type("i64"))),
+                nullability: nullability as i32,
+                type_variation_reference: 0,
+            })),
+            nullable: true,
+            type_variation_reference: 0,
+        };
+
+        let (output, errors) = ctx.textify(&original);
+        assert_eq!(output, expected);
+        let [FormatError::Format(error)] = errors.0.as_slice() else {
+            panic!(
+                "{expected}: expected one formatter diagnostic, got {:?}",
+                errors.0
+            );
+        };
+        assert_eq!(error.error_type, FormatErrorType::InvalidValue);
+        assert_eq!(error.lookup.as_deref(), Some("EmptyList.nullable"));
+        assert_eq!(Literal::parse(&ctx.extensions, &output).unwrap(), original);
+    }
 }
 
 #[test]
