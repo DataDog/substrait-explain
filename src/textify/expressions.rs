@@ -379,27 +379,19 @@ fn write_literal_value<S: Scope, W: fmt::Write>(
         LiteralType::TimestampTz(_) => unimplemented_literal("TimestampTz", ctx, w),
         LiteralType::Uuid(_) => unimplemented_literal("Uuid", ctx, w),
         LiteralType::Null(_) => write!(w, "null"),
-        LiteralType::List(list) => write!(w, "[{}]", ctx.separated(&list.values, ", ")),
+        LiteralType::List(list) => {
+            report_mixed_scalar_list_types(&list.values, ctx);
+            write!(w, "[{}]", ctx.separated(&list.values, ", "))
+        }
         LiteralType::EmptyList(_) => write!(w, "[]"),
         LiteralType::EmptyMap(_) => unimplemented_literal("EmptyMap", ctx, w),
         LiteralType::UserDefined(_) => unimplemented_literal("UserDefined", ctx, w),
     }
 }
 
-/// The type suffix for a literal, including its nullability marker (e.g.
-/// `"i32"`, `"fp64?"`, `"date"`, `"interval_day?<6>"`).
-///
-/// Nullability is part of the suffix because a parameterized type writes it
-/// before the parameter list (`interval_day?<6>`, not `interval_day<6>?`).
-/// Returns `None` for unimplemented types whose [`write_literal_value`] already
-/// emitted an error token.
-fn write_literal_type_suffix<W: fmt::Write>(
-    lit: &LiteralType,
-    nullable: bool,
-    w: &mut W,
-) -> fmt::Result {
-    // (type name, precision parameter for parameterized types).
-    let (name, precision): (&'static str, Option<i32>) = match lit {
+/// The suffix name and optional precision for supported scalar literals.
+fn scalar_literal_type(lit: &LiteralType) -> Option<(&'static str, Option<i32>)> {
+    Some(match lit {
         LiteralType::Boolean(_) => ("boolean", None),
         LiteralType::I8(_) => ("i8", None),
         LiteralType::I16(_) => ("i16", None),
@@ -423,7 +415,45 @@ fn write_literal_type_suffix<W: fmt::Write>(
             "interval_day",
             Some(interval_day_precision_units(interval).0),
         ),
-        _ => return Ok(()),
+        _ => return None,
+    })
+}
+
+fn report_mixed_scalar_list_types<S: Scope>(values: &[expr::Literal], ctx: &S) {
+    let mut types = values.iter().enumerate().filter_map(|(index, value)| {
+        let scalar = scalar_literal_type(value.literal_type.as_ref()?)?;
+        Some((
+            index,
+            (scalar, value.nullable, value.type_variation_reference),
+        ))
+    });
+    let Some((expected_index, expected)) = types.next() else {
+        return;
+    };
+    if let Some((index, _)) = types.find(|(_, actual)| *actual != expected) {
+        ctx.push_error(
+            PlanError::invalid(
+                "LiteralType",
+                Some("List"),
+                format!(
+                    "List element {} has a different scalar type from element {}",
+                    index + 1,
+                    expected_index + 1,
+                ),
+            )
+            .into(),
+        );
+    }
+}
+
+/// Write the scalar type suffix, with nullability before any precision.
+fn write_literal_type_suffix<W: fmt::Write>(
+    lit: &LiteralType,
+    nullable: bool,
+    w: &mut W,
+) -> fmt::Result {
+    let Some((name, precision)) = scalar_literal_type(lit) else {
+        return Ok(());
     };
 
     write!(w, ":{name}")?;
