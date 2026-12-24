@@ -255,6 +255,12 @@ fn untyped_empty_lists_report_diagnostic_and_roundtrip() {
 }
 
 #[test]
+fn list_literal_rejects_unspecified_outer_nullability() {
+    assert!(Parser::parse(&list_plan("[1]⁉")).is_err());
+    Parser::parse(&list_plan("[]:list⁉<i64>")).unwrap();
+}
+
+#[test]
 fn list_literals_report_invalid_element_ascriptions() {
     for expression in ["[1:string]", "[1, [2:date]]"] {
         let error = Parser::parse(&list_plan(expression)).expect_err(expression);

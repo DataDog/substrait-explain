@@ -715,7 +715,7 @@ fn to_list_literal(
     let nullability = fields
         .next_back()
         .expect("list literal must include nullability");
-    let nullable = Nullability::parse_pair(nullability) == Nullability::Nullable;
+    let nullable = nullability.as_str() == "?";
     let values = fields
         .map(|pair| Literal::parse_pair(extensions, pair))
         .collect::<Result<Vec<_>, _>>()?;
