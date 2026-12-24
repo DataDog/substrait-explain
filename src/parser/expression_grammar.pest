@@ -110,9 +110,9 @@ simple_type = { simple_type_name ~ nullability }
 // Note that the names here are case-insensitive. In the docs, they are shown as
 // upper-case, but I prefer them lowercase...
 
-// A list type expression, composed of a list keyword and a type.
-// Example: list<i64>
-list_type = { ^"list" ~ nullability ~ "<" ~ type ~ ">" }
+// Empty angle brackets preserve a missing element type from protobuf.
+// Examples: list<i64>, list<>
+list_type = { ^"list" ~ nullability ~ "<" ~ type? ~ ">" }
 
 // A map type expression, composed of a map keyword and a key type and a value type.
 // Example: map<i64, string>

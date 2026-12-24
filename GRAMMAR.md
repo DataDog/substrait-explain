@@ -354,6 +354,16 @@ Root[result]
 
 Compound types follow the same syntax as standard Substrait parameterized types.
 
+#### List Types
+
+```text
+list_type := "list" nullability? "<" type? ">"
+```
+
+A valid list type has an element type, as in `list<i64>` or `list?<i64>`.
+The recovery form `list<>` preserves an absent element type in protobuf and
+produces a diagnostic when formatted.
+
 #### Precision Time And Timestamp Types
 
 Precision time and timestamp types put the nullability marker before the precision parameter.
@@ -518,6 +528,7 @@ implemented; use `precisiontimestamptz<6>` instead.
 - `[]?:list<i64>` preserves the outer protobuf nullable flag on a typed empty
   list. Formatting reports a diagnostic because Substrait takes nullability
   from the nested list type.
+- `[]:list<>` preserves a typed empty list whose protobuf element type is absent.
 
 ### Field References
 

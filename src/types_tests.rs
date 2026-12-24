@@ -215,6 +215,29 @@ fn typed_empty_list_preserves_outer_nullability() {
 }
 
 #[test]
+fn typed_empty_list_preserves_missing_element_type() {
+    let ctx = TestContext::new();
+    let original = Literal {
+        literal_type: Some(LiteralType::EmptyList(List {
+            r#type: None,
+            nullability: Nullability::Required as i32,
+            type_variation_reference: 0,
+        })),
+        nullable: false,
+        type_variation_reference: 0,
+    };
+
+    let (output, errors) = ctx.textify(&original);
+    assert_eq!(output, "[]:list<>");
+    let [FormatError::Format(error)] = errors.0.as_slice() else {
+        panic!("expected one formatter diagnostic, got {:?}", errors.0);
+    };
+    assert_eq!(error.error_type, FormatErrorType::InvalidValue);
+    assert_eq!(error.lookup.as_deref(), Some("List.type"));
+    assert_eq!(Literal::parse(&ctx.extensions, &output).unwrap(), original);
+}
+
+#[test]
 fn test_verbose_and_simple_output() {
     let mut extensions = SimpleExtensions::default();
     extensions
