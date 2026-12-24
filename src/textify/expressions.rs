@@ -379,10 +379,7 @@ fn write_literal_value<S: Scope, W: fmt::Write>(
         LiteralType::TimestampTz(_) => unimplemented_literal("TimestampTz", ctx, w),
         LiteralType::Uuid(_) => unimplemented_literal("Uuid", ctx, w),
         LiteralType::Null(_) => write!(w, "null"),
-        LiteralType::List(list) => {
-            report_mixed_scalar_list_types(&list.values, ctx);
-            write!(w, "[{}]", ctx.separated(&list.values, ", "))
-        }
+        LiteralType::List(list) => write_list_literal(&list.values, ctx, w),
         LiteralType::EmptyList(_) => write!(w, "[]"),
         LiteralType::EmptyMap(_) => unimplemented_literal("EmptyMap", ctx, w),
         LiteralType::UserDefined(_) => unimplemented_literal("UserDefined", ctx, w),
@@ -417,6 +414,26 @@ fn scalar_literal_type(lit: &LiteralType) -> Option<(&'static str, Option<i32>)>
         ),
         _ => return None,
     })
+}
+
+fn write_list_literal<S: Scope, W: fmt::Write>(
+    values: &[expr::Literal],
+    ctx: &S,
+    w: &mut W,
+) -> fmt::Result {
+    if values.is_empty() {
+        ctx.push_error(
+            PlanError::invalid(
+                "LiteralType",
+                Some("List"),
+                "Empty list literal has no element type",
+            )
+            .into(),
+        );
+    } else {
+        report_mixed_scalar_list_types(values, ctx);
+    }
+    write!(w, "[{}]", ctx.separated(values, ", "))
 }
 
 fn report_mixed_scalar_list_types<S: Scope>(values: &[expr::Literal], ctx: &S) {

@@ -173,7 +173,7 @@ fn list_plan(expression: &str) -> String {
 
 #[test]
 fn list_literals_roundtrip() {
-    for expression in ["[1, 2]", "[]", "[]:list?<string>"] {
+    for expression in ["[1, 2]", "[]:list?<string>"] {
         roundtrip_plan(&list_plan(expression));
     }
 }
@@ -204,7 +204,6 @@ fn list_literals_preserve_mixed_element_types() {
         "[[1], ['x']]",
         "[[1], []:list<i32>]",
         "[[1], [2]?]",
-        "[[1], []]",
     ] {
         roundtrip_plan(&list_plan(expression));
     }
@@ -233,6 +232,24 @@ fn mixed_scalar_lists_report_diagnostic_and_roundtrip() {
             error.description,
             "List element 2 has a different scalar type from element 1"
         );
+        assert_eq!(Parser::parse(&output).unwrap(), original);
+    }
+}
+
+#[test]
+fn untyped_empty_lists_report_diagnostic_and_roundtrip() {
+    for expression in ["[]", "[[1], []]"] {
+        let input = list_plan(expression);
+        let original = Parser::parse(&input).unwrap();
+        let (output, errors) = format(&original);
+
+        assert_eq!(output.trim(), input.trim());
+        let [FormatError::Format(error)] = errors.as_slice() else {
+            panic!("{expression}: expected one formatter diagnostic, got {errors:?}");
+        };
+        assert_eq!(error.error_type, FormatErrorType::InvalidValue);
+        assert_eq!(error.lookup.as_deref(), Some("List"));
+        assert_eq!(error.description, "Empty list literal has no element type");
         assert_eq!(Parser::parse(&output).unwrap(), original);
     }
 }
