@@ -521,18 +521,30 @@ impl Textify for ptype::Kind {
                 ),
             ),
             ptype::Kind::List(l) => {
-                let p = l
+                let parameter = l
                     .r#type
-                    .as_ref()
-                    .map(|t| Parameter::DataType((**t).to_owned()));
+                    .as_deref()
+                    .map(|t| Some(Parameter::DataType(t.clone())));
                 textify_type(
                     ctx,
                     w,
                     "list",
                     l.nullability(),
                     l.type_variation_reference,
-                    Parameters(&[p]),
-                )
+                    Parameters(parameter.as_slice()),
+                )?;
+                if parameter.is_none() {
+                    ctx.push_error(
+                        PlanError::invalid(
+                            "Type",
+                            Some("List.type"),
+                            "List type is missing its element type",
+                        )
+                        .into(),
+                    );
+                    w.write_str("<>")?;
+                }
+                Ok(())
             }
             ptype::Kind::Map(m) => {
                 let k = m

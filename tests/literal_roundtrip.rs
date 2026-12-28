@@ -166,3 +166,14 @@ Root[statusq]
 "#;
     roundtrip_plan(plan);
 }
+
+#[test]
+fn list_literals_plan_roundtrip() {
+    let plan = r#"
+=== Plan
+Root[result]
+  Project[[[1:i64?, null:i64?], []:list<i64?>]?]
+    Read[items => id:i64]
+"#;
+    roundtrip_plan(plan);
+}

@@ -275,13 +275,13 @@ fn parse_list_type(
     assert_eq!(pair.as_rule(), Rule::list_type);
     let mut iter = iter_pairs(pair.into_inner());
     let nullability = iter.parse_next::<Nullability>();
-    let inner = iter.parse_next_scoped::<Type>(extensions)?;
+    let inner = iter.parse_if_next_scoped::<Type>(extensions).transpose()?;
     iter.done();
 
     Ok(Type {
         kind: Some(Kind::List(Box::new(proto::r#type::List {
             nullability: nullability.into(),
-            r#type: Some(Box::new(inner)),
+            r#type: inner.map(Box::new),
             type_variation_reference: 0,
         }))),
     })

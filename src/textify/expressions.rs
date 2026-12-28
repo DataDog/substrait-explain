@@ -12,8 +12,9 @@ use substrait::proto::expression::{
     reference_segment,
 };
 use substrait::proto::function_argument::ArgType;
+use substrait::proto::r#type::{Kind, List as ListType};
 use substrait::proto::{
-    AggregateFunction, AggregationPhase, Expression, FunctionArgument, FunctionOption,
+    AggregateFunction, AggregationPhase, Expression, FunctionArgument, FunctionOption, Type,
     expression as expr,
 };
 
@@ -378,27 +379,16 @@ fn write_literal_value<S: Scope, W: fmt::Write>(
         LiteralType::TimestampTz(_) => unimplemented_literal("TimestampTz", ctx, w),
         LiteralType::Uuid(_) => unimplemented_literal("Uuid", ctx, w),
         LiteralType::Null(_) => write!(w, "null"),
-        LiteralType::List(_) => unimplemented_literal("List", ctx, w),
-        LiteralType::EmptyList(_) => unimplemented_literal("EmptyList", ctx, w),
+        LiteralType::List(list) => write_list_literal(&list.values, ctx, w),
+        LiteralType::EmptyList(_) => write!(w, "[]"),
         LiteralType::EmptyMap(_) => unimplemented_literal("EmptyMap", ctx, w),
         LiteralType::UserDefined(_) => unimplemented_literal("UserDefined", ctx, w),
     }
 }
 
-/// The type suffix for a literal, including its nullability marker (e.g.
-/// `"i32"`, `"fp64?"`, `"date"`, `"interval_day?<6>"`).
-///
-/// Nullability is part of the suffix because a parameterized type writes it
-/// before the parameter list (`interval_day?<6>`, not `interval_day<6>?`).
-/// Returns `None` for unimplemented types whose [`write_literal_value`] already
-/// emitted an error token.
-fn write_literal_type_suffix<W: fmt::Write>(
-    lit: &LiteralType,
-    nullable: bool,
-    w: &mut W,
-) -> fmt::Result {
-    // (type name, precision parameter for parameterized types).
-    let (name, precision): (&'static str, Option<i32>) = match lit {
+/// The suffix name and optional precision for supported scalar literals.
+fn scalar_literal_type(lit: &LiteralType) -> Option<(&'static str, Option<i32>)> {
+    Some(match lit {
         LiteralType::Boolean(_) => ("boolean", None),
         LiteralType::I8(_) => ("i8", None),
         LiteralType::I16(_) => ("i16", None),
@@ -422,7 +412,88 @@ fn write_literal_type_suffix<W: fmt::Write>(
             "interval_day",
             Some(interval_day_precision_units(interval).0),
         ),
-        _ => return Ok(()),
+        _ => return None,
+    })
+}
+
+fn write_list_literal<S: Scope, W: fmt::Write>(
+    values: &[expr::Literal],
+    ctx: &S,
+    w: &mut W,
+) -> fmt::Result {
+    if values.is_empty() {
+        ctx.push_error(
+            PlanError::invalid(
+                "LiteralType",
+                Some("List"),
+                "Empty list literal has no element type",
+            )
+            .into(),
+        );
+    } else {
+        report_mixed_scalar_list_types(values, ctx);
+    }
+    write!(w, "[{}]", ctx.separated(values, ", "))
+}
+
+fn report_mixed_scalar_list_types<S: Scope>(values: &[expr::Literal], ctx: &S) {
+    let mut types = values.iter().enumerate().filter_map(|(index, value)| {
+        let scalar = scalar_literal_type(value.literal_type.as_ref()?)?;
+        Some((
+            index,
+            (scalar, value.nullable, value.type_variation_reference),
+        ))
+    });
+    let Some((expected_index, expected)) = types.next() else {
+        return;
+    };
+    if let Some((index, _)) = types.find(|(_, actual)| *actual != expected) {
+        ctx.push_error(
+            PlanError::invalid(
+                "LiteralType",
+                Some("List"),
+                format!(
+                    "List element {} has a different scalar type from element {}",
+                    index + 1,
+                    expected_index + 1,
+                ),
+            )
+            .into(),
+        );
+    }
+}
+
+fn write_empty_list_type<S: Scope, W: fmt::Write>(
+    list: &ListType,
+    outer_nullable: bool,
+    ctx: &S,
+    w: &mut W,
+) -> fmt::Result {
+    if outer_nullable {
+        ctx.push_error(
+            PlanError::invalid(
+                "LiteralType",
+                Some("EmptyList.nullable"),
+                "Substrait ignores the outer nullable flag on typed empty lists",
+            )
+            .into(),
+        );
+        write!(w, "?")?;
+    }
+    let typ = Type {
+        kind: Some(Kind::List(Box::new(list.clone()))),
+    };
+    write!(w, ":{}", ctx.display(&typ))
+}
+
+/// Write the scalar type suffix, with nullability before any precision.
+fn write_literal_type_suffix<W: fmt::Write>(
+    lit: &LiteralType,
+    nullable: bool,
+    w: &mut W,
+) -> fmt::Result {
+    let Some((name, precision)) = scalar_literal_type(lit) else {
+        return Ok(());
     };
 
     write!(w, ":{name}")?;
@@ -481,9 +552,13 @@ impl Textify for expr::Literal {
             Visibility::Always => true,
             Visibility::Required => self.nullable || !is_default_for_syntax(lit),
         };
-        if let LiteralType::Null(typ) = lit {
-            write!(w, ":{}", ctx.expect(Some(typ)))?;
-            return Ok(());
+        match lit {
+            LiteralType::Null(typ) => return write!(w, ":{}", ctx.display(typ)),
+            LiteralType::EmptyList(list) => {
+                return write_empty_list_type(list, self.nullable, ctx, w);
+            }
+            LiteralType::List(_) if self.nullable => return write!(w, "?"),
+            _ => {}
         }
         if show_suffix {
             write_literal_type_suffix(lit, self.nullable, w)?;

@@ -1,13 +1,17 @@
 use std::fmt::{Debug, Display};
 
+use pest::Parser as _;
+use substrait::proto::expression::literal::LiteralType;
 use substrait::proto::expression::{FieldReference, Literal, ScalarFunction};
+use substrait::proto::r#type::{List, Nullability};
 use substrait::proto::{Expression, Type};
 
 use crate::extensions::SimpleExtensions;
 use crate::extensions::simple::ExtensionKind;
-use crate::fixtures::TestContext;
+use crate::fixtures::{TestContext, parse_type};
 use crate::parser::common::test_support::{Parse, ScopedParse};
-use crate::textify::foundation::ErrorQueue;
+use crate::parser::{ExpressionParser, Rule};
+use crate::textify::foundation::{ErrorQueue, FormatError, FormatErrorType};
 use crate::textify::{OutputOptions, Textify};
 
 /// Helper function to parse and check for errors, panicking if either fails
@@ -179,6 +183,144 @@ fn test_expression() {
     assert_roundtrip::<Expression>(&ctx, "bar(12):i64");
     assert_roundtrip::<Expression>(&ctx, "foo(bar(12:i16, 18):i64, -4:i16):i64");
     assert_roundtrip::<Expression>(&ctx, "foo($2, bar($5, 18):i64, -4:i16):i64");
+}
+
+#[test]
+fn list_literals_roundtrip() {
+    let ctx = TestContext::new();
+    for expression in [
+        "[1, 2]",
+        "[]:list?<string>",
+        "[[1], [2, 3], []:list<i64>]",
+        "[[1:i64?, null:i64?], []:list<i64?>]",
+        "[null:list?<i64>, [1]?, []:list?<i64>]",
+        "[1:i64?, null:i64?]?",
+        "[null:i64?, 1:i64?]",
+    ] {
+        assert_roundtrip::<Literal>(&ctx, expression);
+    }
+}
+
+#[test]
+fn list_literals_preserve_mixed_element_types() {
+    let ctx = TestContext::new();
+    for expression in [
+        "[1, null:i64?]",
+        "[1:i64?, null:string?]",
+        "[[1], ['x']]",
+        "[[1], []:list<i32>]",
+        "[[1], [2]?]",
+    ] {
+        assert_roundtrip::<Literal>(&ctx, expression);
+    }
+}
+
+#[test]
+fn malformed_list_literals_report_diagnostics_and_roundtrip() {
+    let ctx = TestContext::new();
+    let mixed = "List element 2 has a different scalar type from element 1";
+    let empty = "Empty list literal has no element type";
+
+    for (expression, expected_diagnostic) in [
+        ("[1, 'x']", mixed),
+        ("[1:i32, 2]", mixed),
+        ("[1, 2:i64?]", mixed),
+        ("[[1, 'x']]", mixed),
+        ("['1s':interval_day<0>, '2s':interval_day<3>]", mixed),
+        ("[]", empty),
+        ("[[1], []]", empty),
+    ] {
+        let original = Literal::parse(&ctx.extensions, expression).unwrap();
+        let (output, errors) = ctx.textify(&original);
+
+        assert_eq!(output, expression);
+        let [FormatError::Format(error)] = errors.0.as_slice() else {
+            panic!(
+                "{expression}: expected one formatter diagnostic, got {:?}",
+                errors.0
+            );
+        };
+        assert_eq!(error.error_type, FormatErrorType::InvalidValue);
+        assert_eq!(error.lookup.as_deref(), Some("List"));
+        assert_eq!(error.description, expected_diagnostic);
+        assert_eq!(Literal::parse(&ctx.extensions, &output).unwrap(), original);
+    }
+}
+
+#[test]
+fn list_literal_rejects_unspecified_outer_nullability() {
+    assert!(ExpressionParser::parse(Rule::project_relation, "Project[[1]⁉]").is_err());
+
+    let ctx = TestContext::new();
+    Literal::parse(&ctx.extensions, "[]:list⁉<i64>").unwrap();
+}
+
+#[test]
+fn list_literals_report_invalid_element_ascriptions() {
+    let ctx = TestContext::new();
+    for expression in ["[1:string]", "[1, [2:date]]"] {
+        let error = Literal::parse(&ctx.extensions, expression).expect_err(expression);
+        assert!(
+            error
+                .to_string()
+                .contains("Invalid type for integer literal"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn typed_empty_list_preserves_outer_nullability() {
+    let ctx = TestContext::new();
+    for (nullability, expected) in [
+        (Nullability::Required, "[]?:list<i64>"),
+        (Nullability::Nullable, "[]?:list?<i64>"),
+    ] {
+        let original = Literal {
+            literal_type: Some(LiteralType::EmptyList(List {
+                r#type: Some(Box::new(parse_type("i64"))),
+                nullability: nullability as i32,
+                type_variation_reference: 0,
+            })),
+            nullable: true,
+            type_variation_reference: 0,
+        };
+
+        let (output, errors) = ctx.textify(&original);
+        assert_eq!(output, expected);
+        let [FormatError::Format(error)] = errors.0.as_slice() else {
+            panic!(
+                "{expected}: expected one formatter diagnostic, got {:?}",
+                errors.0
+            );
+        };
+        assert_eq!(error.error_type, FormatErrorType::InvalidValue);
+        assert_eq!(error.lookup.as_deref(), Some("EmptyList.nullable"));
+        assert_eq!(Literal::parse(&ctx.extensions, &output).unwrap(), original);
+    }
+}
+
+#[test]
+fn typed_empty_list_preserves_missing_element_type() {
+    let ctx = TestContext::new();
+    let original = Literal {
+        literal_type: Some(LiteralType::EmptyList(List {
+            r#type: None,
+            nullability: Nullability::Required as i32,
+            type_variation_reference: 0,
+        })),
+        nullable: false,
+        type_variation_reference: 0,
+    };
+
+    let (output, errors) = ctx.textify(&original);
+    assert_eq!(output, "[]:list<>");
+    let [FormatError::Format(error)] = errors.0.as_slice() else {
+        panic!("expected one formatter diagnostic, got {:?}", errors.0);
+    };
+    assert_eq!(error.error_type, FormatErrorType::InvalidValue);
+    assert_eq!(error.lookup.as_deref(), Some("List.type"));
+    assert_eq!(Literal::parse(&ctx.extensions, &output).unwrap(), original);
 }
 
 #[test]

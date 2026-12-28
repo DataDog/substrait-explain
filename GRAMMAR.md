@@ -238,7 +238,7 @@ and [arguments](#arguments).
   - String literals with type annotations for non-primitive types
   - Examples: `'2023-01-01':date`, `'2023-12-25T14:30:45.123':timestamp`, `'2023-01-01T12:00:00.123456789':precisiontimestamp<9>`, `'14:30:45.123456':precisiontime<6>`, `'5d 3s':interval_day<0>`
 
-All basic literal types (`integer`, `float`, `boolean`, and `string`) are supported, plus `date`, `time`, `timestamp`, `precisiontime`, `precisiontimestamp`, `precisiontimestamptz`, `interval_day`, and typed null literals. Other Substrait literal types (e.g., `interval_year`, `decimal`, `uuid`) are not yet implemented. The deprecated `timestamp_tz` literal is also not yet implemented; use `precisiontimestamptz<6>` instead.
+All basic literal types (`integer`, `float`, `boolean`, and `string`) are supported, plus `date`, `time`, `timestamp`, `precisiontime`, `precisiontimestamp`, `precisiontimestamptz`, `interval_day`, and typed null literals. Expressions also support [list literals](#list-literals). Other Substrait literal types (e.g., `interval_year`, `decimal`, `uuid`) are not yet implemented. The deprecated `timestamp_tz` literal is also not yet implemented; use `precisiontimestamptz<6>` instead.
 
 #### `interval_day` Typed Literals
 
@@ -353,6 +353,18 @@ Root[result]
 ### Compound Types
 
 Compound types follow the same syntax as standard Substrait parameterized types.
+
+#### List Types
+
+```text
+list_type := "list" ("?" / "⁉")? "<" type? ">"
+```
+
+A valid list type has an element type. `list?<i64>` allows a null list, and
+`list<i64?>` allows null elements.
+
+Explain accepts a missing element type and unspecified list nullability for
+lenient round-tripping with diagnostics.
 
 #### Precision Time And Timestamp Types
 
@@ -493,13 +505,14 @@ Root[id]
 
 ### Expression Literals
 
-An `expression_literal` represents a Substrait `Literal` expression and
-therefore always has a type. The text format may infer the conventional type
-for a non-null scalar when its type ascription is omitted:
+An `expression_literal` represents a Substrait `Literal` expression. The text
+format infers the conventional type for a non-null scalar when its type
+ascription is omitted.
 
 ```text
 expression_literal := (float / integer / boolean / string) (":" type)?
                     / "null" ":" type
+                    / list_literal
 ```
 
 - An unannotated `integer` has type `i64`; an annotation can select another
@@ -525,10 +538,34 @@ null:date?
 ```
 
 The supported non-primitive literal types are `date`, `time`, `timestamp`,
-`precisiontime`, `precisiontimestamp`, and `precisiontimestamptz`. Other
-Substrait literal types, including `interval_year`, `decimal`, and `uuid`, are
-not yet implemented. The deprecated `timestamp_tz` literal is also not
-implemented; use `precisiontimestamptz<6>` instead.
+`precisiontime`, `precisiontimestamp`, `precisiontimestamptz`, `interval_day`,
+and [list literals](#list-literals). Other Substrait literal types, including
+`interval_year`, `decimal`, and `uuid`, are not yet implemented. The deprecated
+`timestamp_tz` literal is also not implemented. Use `precisiontimestamptz<6>`
+instead.
+
+#### List Literals
+
+```text
+list_literal     := typed_empty_list / "[" (expression_literal ("," expression_literal)*)? "]" "?"?
+typed_empty_list := "[" "]" "?"? ":" list_type
+```
+
+List elements can be any supported literal, including nested lists. Substrait
+requires all elements of a list to have the same type.
+
+- `[1, 2]?` is a nullable list with required elements.
+- `[1:i64?, null:i64?]` is a required list with nullable elements.
+- `[]:list?<i64>` is an empty value of a nullable list type.
+  `null:list?<i64>` is a null value of the same type.
+
+Explain uses lenient conversion for list literals. It round-trips supported
+values that protobuf can represent, including invalid Substrait, and reports
+detected violations during formatting. The parser rejects type ascriptions
+that the literal cannot store.
+
+The optional marker after `]` is `?`. A list type can also use `⁉` for
+unspecified nullability.
 
 ### Field References
 
