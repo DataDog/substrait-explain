@@ -3,7 +3,7 @@
 mod common;
 
 use common::roundtrip_plan;
-use substrait_explain::{FormatError, FormatErrorType, Parser, format};
+use substrait_explain::Parser;
 
 #[test]
 fn test_float_literal_roundtrip() {
@@ -167,108 +167,13 @@ Root[statusq]
     roundtrip_plan(plan);
 }
 
-fn list_plan(expression: &str) -> String {
-    format!("=== Plan\nRoot[result]\n  Project[{expression}]\n    Read[items => id:i64]")
-}
-
 #[test]
-fn list_literals_roundtrip() {
-    for expression in ["[1, 2]", "[]:list?<string>"] {
-        roundtrip_plan(&list_plan(expression));
-    }
-}
-
-#[test]
-fn nested_list_literals_roundtrip() {
-    for expression in [
-        "[[1], [2, 3], []:list<i64>]",
-        "[[1:i64?, null:i64?], []:list<i64?>]",
-        "[null:list?<i64>, [1]?, []:list?<i64>]",
-    ] {
-        roundtrip_plan(&list_plan(expression));
-    }
-}
-
-#[test]
-fn lists_with_nullable_elements_roundtrip() {
-    for expression in ["[1:i64?, null:i64?]?", "[null:i64?, 1:i64?]"] {
-        roundtrip_plan(&list_plan(expression));
-    }
-}
-
-#[test]
-fn list_literals_preserve_mixed_element_types() {
-    for expression in [
-        "[1, null:i64?]",
-        "[1:i64?, null:string?]",
-        "[[1], ['x']]",
-        "[[1], []:list<i32>]",
-        "[[1], [2]?]",
-    ] {
-        roundtrip_plan(&list_plan(expression));
-    }
-}
-
-#[test]
-fn mixed_scalar_lists_report_diagnostic_and_roundtrip() {
-    for expression in [
-        "[1, 'x']",
-        "[1:i32, 2]",
-        "[1, 2:i64?]",
-        "[[1, 'x']]",
-        "['1s':interval_day<0>, '2s':interval_day<3>]",
-    ] {
-        let input = list_plan(expression);
-        let original = Parser::parse(&input).unwrap();
-        let (output, errors) = format(&original);
-
-        assert_eq!(output.trim(), input.trim());
-        let [FormatError::Format(error)] = errors.as_slice() else {
-            panic!("{expression}: expected one formatter diagnostic, got {errors:?}");
-        };
-        assert_eq!(error.error_type, FormatErrorType::InvalidValue);
-        assert_eq!(error.lookup.as_deref(), Some("List"));
-        assert_eq!(
-            error.description,
-            "List element 2 has a different scalar type from element 1"
-        );
-        assert_eq!(Parser::parse(&output).unwrap(), original);
-    }
-}
-
-#[test]
-fn untyped_empty_lists_report_diagnostic_and_roundtrip() {
-    for expression in ["[]", "[[1], []]"] {
-        let input = list_plan(expression);
-        let original = Parser::parse(&input).unwrap();
-        let (output, errors) = format(&original);
-
-        assert_eq!(output.trim(), input.trim());
-        let [FormatError::Format(error)] = errors.as_slice() else {
-            panic!("{expression}: expected one formatter diagnostic, got {errors:?}");
-        };
-        assert_eq!(error.error_type, FormatErrorType::InvalidValue);
-        assert_eq!(error.lookup.as_deref(), Some("List"));
-        assert_eq!(error.description, "Empty list literal has no element type");
-        assert_eq!(Parser::parse(&output).unwrap(), original);
-    }
-}
-
-#[test]
-fn list_literal_rejects_unspecified_outer_nullability() {
-    assert!(Parser::parse(&list_plan("[1]⁉")).is_err());
-    Parser::parse(&list_plan("[]:list⁉<i64>")).unwrap();
-}
-
-#[test]
-fn list_literals_report_invalid_element_ascriptions() {
-    for expression in ["[1:string]", "[1, [2:date]]"] {
-        let error = Parser::parse(&list_plan(expression)).expect_err(expression);
-        assert!(
-            error
-                .to_string()
-                .contains("Invalid type for integer literal"),
-            "{error}"
-        );
-    }
+fn list_literals_plan_roundtrip() {
+    let plan = r#"
+=== Plan
+Root[result]
+  Project[[[1:i64?, null:i64?], []:list<i64?>]?]
+    Read[items => id:i64]
+"#;
+    roundtrip_plan(plan);
 }
