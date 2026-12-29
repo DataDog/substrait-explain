@@ -394,7 +394,10 @@ Root[result]
         .with_extension_registry(registry)
         .parse_plan(&plan_text.replace("\\n", "\\."))
         .expect_err("unknown escape");
-    assert!(error.to_string().contains(r"unknown escape \."), "{error}");
+    assert!(
+        error.to_string().contains("expected an escape character"),
+        "{error}"
+    );
 }
 
 // ---------------------------------------------------------------------------

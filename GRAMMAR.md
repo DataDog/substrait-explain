@@ -202,7 +202,7 @@ Root[result]                   // Level 0 (no indentation)
 - **`identifier`**` := letter (letter / digit / "_")*`
   - Used for columns, function names, etc. that are proper identifiers.
   - Examples: `table_name`, `my_function`, `col1`
-- **`quoted_name`**` := '"' ("\\" . / !'"' .)* '"'`
+- **`quoted_name`**` := '"' (escape / !('"' / "\\") .)* '"'`
   - Used for columns, function names, etc. that are not valid as identifiers, and thus need quoting.
   - Examples: `"function name"`, `"table.name"`, `"function \"with some\nescapes\""`
 
@@ -229,9 +229,9 @@ and [arguments](#arguments).
   - Examples: `3.14`, `-2.5`, `1.0`
 - **`boolean`**` := "true" / "false"`
   - Examples: `true`, `false`
-- **`string`**` := "'" ("\\" . / !"'" .)* "'"`
+- **`string`**` := "'" (escape / !("'" / "\\") .)* "'"`
   - Examples: `'hello'`, `'table name'`, `'C:\\path\\to\\file'`, `'line1\nline2'`, `'quote\'s here'`
-- **Escapes** in `string` and `quoted_name`:
+- **`escape`**` := "\\" ("\\" / "'" / '"' / "n" / "r" / "t" / "0")` (used in `string` and `quoted_name`):
   - `\\` (backslash), `\'`, `\"`, `\n` (newline), `\r` (carriage return), `\t` (tab) and `\0` (NUL). Both `\'` and `\"` are accepted in either kind of quotes.
   - A backslash before any other character is a parse error.
   - There are no `\u{...}` or hex escapes. Other characters, including non-ASCII ones, are written literally as UTF-8.

@@ -11,23 +11,15 @@ float      = @{ "-"? ~ ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT+ }
 boolean    = @{ "true" | "false" }
 null       = @{ "null" }
 
-// Basic string literals, does not handle escape sequences for simplicity here.
+// Strings and quoted names accept only the escapes below; `escaping::unescape`
+// decodes the same set. These two rules are not atomic so that `escape_char` is
+// named in errors. There is no implicit WHITESPACE, so they match the same way.
+escape_char = { "\\" | "\'" | "\"" | "n" | "r" | "t" | "0" }
+
 // String literals are for literal values
-string_literal = @{
-    "\'" ~  // opening quote
-  (("\\" ~ ANY) // Escape sequence
-  | (!"\'" ~ ANY) // Any character except the closing quote
-  )* // middle
-  ~ "\'" // closing quote
-}
+string_literal = { "\'" ~ (("\\" ~ escape_char) | (!("\'" | "\\") ~ ANY))* ~ "\'" }
 // Quoted names are for function names or other identifiers that need to be quoted
-quoted_name = @{
-    "\"" ~  // opening quote
-  (("\\" ~ ANY) // Escape sequence
-  | (!"\"" ~ ANY) // Any character except the closing quote
-  )* // middle
-  ~ "\"" // closing quote
-}
+quoted_name = { "\"" ~ (("\\" ~ escape_char) | (!("\"" | "\\") ~ ANY))* ~ "\"" }
 
 // A name of a function or table can either be an unquoted identifier or a quoted string
 name = { identifier | quoted_name }

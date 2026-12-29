@@ -1,7 +1,10 @@
 //! Escaping for the quoted strings and names of the text format.
 //!
-//! The textifier writes with [`escape`] and the parser reads with [`unescape`],
-//! so both sides of the codec live here.
+//! The textifier writes with [`quoted_string`] and [`quoted_name`], and the
+//! parser reads with [`unescape`], so both sides of the codec live here. The
+//! grammar accepts the same escapes as [`unescape`].
+
+use std::fmt::{self, Write as _};
 
 use thiserror::Error;
 
@@ -14,27 +17,51 @@ pub(crate) enum EscapeError {
     Incomplete,
 }
 
-/// Escape `s` for writing between a pair of `quote` characters.
-///
-/// Only `quote`, the backslash, newline, carriage return, tab and NUL are
-/// escaped. Everything else is kept as literal UTF-8.
-pub(crate) fn escape(s: &str, quote: char) -> String {
-    let mut escaped = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '\\' => escaped.push_str(r"\\"),
-            '\n' => escaped.push_str(r"\n"),
-            '\r' => escaped.push_str(r"\r"),
-            '\t' => escaped.push_str(r"\t"),
-            '\0' => escaped.push_str(r"\0"),
-            c if c == quote => {
-                escaped.push('\\');
-                escaped.push(c);
-            }
-            c => escaped.push(c),
-        }
+/// Text to be written between quotes, escaped. See [`quoted_string`] and
+/// [`quoted_name`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Quoted<'a> {
+    text: &'a str,
+    quote: char,
+}
+
+/// `s` as a string literal, in single quotes.
+pub(crate) fn quoted_string(s: &str) -> Quoted<'_> {
+    Quoted {
+        text: s,
+        quote: '\'',
     }
-    escaped
+}
+
+/// `s` as a quoted name, in double quotes.
+pub(crate) fn quoted_name(s: &str) -> Quoted<'_> {
+    Quoted {
+        text: s,
+        quote: '"',
+    }
+}
+
+impl fmt::Display for Quoted<'_> {
+    /// Only the enclosing quote, the backslash, newline, carriage return, tab
+    /// and NUL are escaped. Everything else is kept as literal UTF-8.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_char(self.quote)?;
+        for c in self.text.chars() {
+            match c {
+                '\\' => f.write_str(r"\\")?,
+                '\n' => f.write_str(r"\n")?,
+                '\r' => f.write_str(r"\r")?,
+                '\t' => f.write_str(r"\t")?,
+                '\0' => f.write_str(r"\0")?,
+                c if c == self.quote => {
+                    f.write_char('\\')?;
+                    f.write_char(c)?;
+                }
+                c => f.write_char(c)?,
+            }
+        }
+        f.write_char(self.quote)
+    }
 }
 
 /// Decode the text found between a pair of quotes.
@@ -63,7 +90,10 @@ pub(crate) fn unescape(s: &str) -> Result<String, EscapeError> {
 
 #[cfg(test)]
 mod tests {
+    use pest::Parser as _;
+
     use super::*;
+    use crate::parser::{ExpressionParser, Rule};
 
     #[test]
     fn decodes_each_escape() {
@@ -91,14 +121,14 @@ mod tests {
 
     #[test]
     fn escapes_only_the_enclosing_quote() {
-        assert_eq!(escape(r#"'""#, '\''), r#"\'""#);
-        assert_eq!(escape(r#"'""#, '"'), r#"'\""#);
+        assert_eq!(quoted_string(r#"'""#).to_string(), r#"'\'"'"#);
+        assert_eq!(quoted_name(r#"'""#).to_string(), r#""'\"""#);
     }
 
     #[test]
     fn keeps_other_characters_literal() {
         let s = "é 👩\u{200d}💻 \u{301} \u{1} \u{1b} \u{7f} \u{2028}";
-        assert_eq!(escape(s, '\''), s);
+        assert_eq!(quoted_string(s).to_string(), format!("'{s}'"));
         assert_eq!(unescape(s).as_deref(), Ok(s));
     }
 
@@ -116,23 +146,38 @@ mod tests {
             "👩\u{200d}💻",
             "\u{301}abc",
         ] {
-            for quote in ['\'', '"'] {
-                let escaped = escape(s, quote);
-                assert_eq!(unescape(&escaped).as_deref(), Ok(s), "{escaped}");
+            for quoted in [quoted_string(s), quoted_name(s)] {
+                let written = quoted.to_string();
+                let inner = &written[1..written.len() - 1];
+                assert_eq!(unescape(inner).as_deref(), Ok(s), "{written}");
             }
         }
     }
 
     #[test]
     fn escaped_text_roundtrips() {
-        for (escaped, quote) in [
-            (r"it\'s", '\''),
-            (r#"say \"hi\""#, '"'),
-            (r#"a "b" \n \r \t \0 \\ é"#, '\''),
-            (r"a 'b' \n \r \t \0 \\ é", '"'),
+        for (written, quote) in [
+            (r"'it\'s'", quoted_string as fn(&str) -> Quoted<'_>),
+            (r#""say \"hi\"""#, quoted_name),
+            (r#"'a "b" \n \r \t \0 \\ é'"#, quoted_string),
+            (r#""a 'b' \n \r \t \0 \\ é""#, quoted_name),
         ] {
-            let unescaped = unescape(escaped).expect("known escapes");
-            assert_eq!(escape(&unescaped, quote), escaped);
+            let text = unescape(&written[1..written.len() - 1]).expect("known escapes");
+            assert_eq!(quote(&text).to_string(), written);
+        }
+    }
+
+    #[test]
+    fn grammar_accepts_the_escapes_that_unescape_accepts() {
+        for c in (0..=0x7f_u8).map(char::from).chain(['é']) {
+            let inner = format!("\\{c}");
+            for (rule, text) in [
+                (Rule::string_literal, format!("'{inner}'")),
+                (Rule::quoted_name, format!("\"{inner}\"")),
+            ] {
+                let parsed = ExpressionParser::parse(rule, &text).is_ok();
+                assert_eq!(parsed, unescape(&inner).is_ok(), "{text}");
+            }
         }
     }
 }

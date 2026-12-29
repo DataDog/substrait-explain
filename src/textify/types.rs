@@ -7,7 +7,7 @@ use substrait::proto::r#type::{self as ptype};
 
 use super::foundation::{NONSPECIFIC, Scope};
 use super::{PlanError, Textify};
-use crate::escaping::escape;
+use crate::escaping::quoted_name;
 use crate::extensions::simple::{CompoundName, ExtensionKind};
 use crate::textify::foundation::{MaybeToken, Visibility};
 
@@ -72,7 +72,7 @@ impl<'a> fmt::Display for Name<'a> {
         if is_identifer(self.0) {
             write!(f, "{}", self.0)
         } else {
-            write!(f, "\"{}\"", escape(self.0, '"'))
+            write!(f, "{}", quoted_name(self.0))
         }
     }
 }

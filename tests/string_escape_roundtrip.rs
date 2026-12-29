@@ -77,6 +77,9 @@ fn unknown_escapes_are_parse_errors() {
         "=== Plan\nRoot[result]\n  Read[\"a\\.b\" => a:i64]\n",
     ] {
         let error = Parser::parse(text).expect_err(text).to_string();
-        assert!(error.contains(r"unknown escape \."), "{text}: {error}");
+        assert!(
+            error.contains("expected an escape character"),
+            "{text}: {error}"
+        );
     }
 }

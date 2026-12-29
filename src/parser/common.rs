@@ -63,6 +63,12 @@ impl MessageParseError {
 
 impl MessageParseError {
     pub(crate) fn new(message: &'static str, kind: ErrorKind, error: Box<PestError<Rule>>) -> Self {
+        // Pest names the rule it expected; spell out the one users will meet.
+        let mut error = error;
+        *error = error.as_ref().clone().renamed_rules(|rule| match rule {
+            Rule::escape_char => r#"an escape character: \, ', ", n, r, t or 0"#.to_string(),
+            rule => format!("{rule:?}"),
+        });
         Self {
             message,
             kind,
@@ -104,28 +110,12 @@ fn quoted_contents<'a>(pair: &Pair<'a, Rule>) -> &'a str {
         .expect("the grammar puts quotes around strings and quoted names")
 }
 
-/// Reject unknown escapes in every string literal and quoted name of a parsed
-/// line, so that [`unescape_string`] cannot fail later.
-pub(crate) fn check_escapes(pairs: Pairs<'_, Rule>) -> Result<(), MessageParseError> {
-    for pair in pairs.flatten() {
-        let message = match pair.as_rule() {
-            Rule::string_literal => "string",
-            Rule::quoted_name => "quoted name",
-            _ => continue,
-        };
-        unescape(quoted_contents(&pair))
-            .map_err(|e| MessageParseError::invalid(message, pair.as_span(), e))?;
-    }
-    Ok(())
-}
-
 /// Unescapes a quoted string literal or quoted name.
 ///
 /// # Panics
-/// Panics if the rule is not `string_literal` or `quoted_name`, or if the text
-/// holds an unknown escape: [`check_escapes`] must have accepted the line.
+/// Panics if the rule is not `string_literal` or `quoted_name`.
 pub(crate) fn unescape_string(pair: Pair<Rule>) -> String {
-    unescape(quoted_contents(&pair)).expect("escapes are checked when the line is parsed")
+    unescape(quoted_contents(&pair)).expect("the grammar only matches known escapes")
 }
 
 // A trait for converting a pest::iterators::Pair<Rule> into a Rust type. This
