@@ -6,14 +6,58 @@
 
 use std::fmt::{self, Write as _};
 
-use thiserror::Error;
+/// Escape sequences supported by the text format: `(code, decoded_char)`.
+///
+/// Quotes (`'` and `"`) are decoded in either quote style, while encoding
+/// escapes only the enclosing quote plus the non-quote entries.
+const ESCAPES: &[(char, char)] = &[
+    ('\\', '\\'),
+    ('\'', '\''),
+    ('"', '"'),
+    ('n', '\n'),
+    ('r', '\r'),
+    ('t', '\t'),
+    ('0', '\0'),
+];
 
-/// A backslash sequence that the text format does not define.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
+/// Human-readable description of the characters valid after `\` in quoted
+/// strings and names, used in grammar syntax errors.
+pub(crate) fn escape_chars_description() -> String {
+    let mut out = String::from("an escape character: ");
+    for (i, &(code, _)) in ESCAPES.iter().enumerate() {
+        if i > 0 {
+            out.push_str(if i + 1 == ESCAPES.len() { " or " } else { ", " });
+        }
+        out.push(code);
+    }
+    out
+}
+
+fn escape_code(c: char, quote: char) -> Option<char> {
+    if c == quote {
+        return Some(quote);
+    }
+    if c == '\'' || c == '"' {
+        return None;
+    }
+    ESCAPES
+        .iter()
+        .find(|&&(_, decoded)| decoded == c)
+        .map(|&(code, _)| code)
+}
+
+fn decode_escape(code: char) -> Option<char> {
+    ESCAPES
+        .iter()
+        .find(|&&(c, _)| c == code)
+        .map(|&(_, decoded)| decoded)
+}
+
+/// Returned by [`unescape`] when input contains an invalid backslash sequence.
+/// In normal parsing the Pest grammar rejects these first.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum EscapeError {
-    #[error(r#"unknown escape \{0}, expected one of \\, \', \", \n, \r, \t or \0"#)]
     Unknown(char),
-    #[error("a backslash must be followed by the character it escapes")]
     Incomplete,
 }
 
@@ -47,17 +91,12 @@ impl fmt::Display for Quoted<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_char(self.quote)?;
         for c in self.text.chars() {
-            match c {
-                '\\' => f.write_str(r"\\")?,
-                '\n' => f.write_str(r"\n")?,
-                '\r' => f.write_str(r"\r")?,
-                '\t' => f.write_str(r"\t")?,
-                '\0' => f.write_str(r"\0")?,
-                c if c == self.quote => {
+            match escape_code(c, self.quote) {
+                Some(code) => {
                     f.write_char('\\')?;
-                    f.write_char(c)?;
+                    f.write_char(code)?;
                 }
-                c => f.write_char(c)?,
+                None => f.write_char(c)?,
             }
         }
         f.write_char(self.quote)
@@ -75,15 +114,13 @@ pub(crate) fn unescape(s: &str) -> Result<String, EscapeError> {
             result.push(c);
             continue;
         }
-        result.push(match chars.next() {
-            Some(c @ ('\\' | '\'' | '"')) => c,
-            Some('n') => '\n',
-            Some('r') => '\r',
-            Some('t') => '\t',
-            Some('0') => '\0',
-            Some(other) => return Err(EscapeError::Unknown(other)),
-            None => return Err(EscapeError::Incomplete),
-        });
+        let Some(code) = chars.next() else {
+            return Err(EscapeError::Incomplete);
+        };
+        let Some(decoded) = decode_escape(code) else {
+            return Err(EscapeError::Unknown(code));
+        };
+        result.push(decoded);
     }
     Ok(result)
 }

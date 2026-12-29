@@ -8,7 +8,7 @@ use pest_derive::Parser as PestDeriveParser;
 use substrait::proto::sort_field::SortDirection;
 use thiserror::Error;
 
-use crate::escaping::unescape;
+use crate::escaping::{escape_chars_description, unescape};
 use crate::extensions::SimpleExtensions;
 use crate::extensions::simple::MissingReference;
 
@@ -35,6 +35,18 @@ pub(crate) enum ErrorKind {
 }
 
 impl MessageParseError {
+    pub(crate) fn from_pest(
+        message: &'static str,
+        kind: ErrorKind,
+        error: PestError<Rule>,
+    ) -> Self {
+        Self {
+            message,
+            kind,
+            error: Box::new(error.renamed_rules(describe_rule)),
+        }
+    }
+
     pub(crate) fn invalid(message: &'static str, span: Span, description: impl ToString) -> Self {
         let error = PestError::new_from_span(
             ErrorVariant::CustomError {
@@ -42,7 +54,11 @@ impl MessageParseError {
             },
             span,
         );
-        Self::new(message, ErrorKind::InvalidValue, Box::new(error))
+        Self {
+            message,
+            kind: ErrorKind::InvalidValue,
+            error: Box::new(error),
+        }
     }
 
     pub(crate) fn lookup(
@@ -57,23 +73,22 @@ impl MessageParseError {
             },
             span,
         );
-        Self::new(message, ErrorKind::Lookup(missing), Box::new(error))
+        Self {
+            message,
+            kind: ErrorKind::Lookup(missing),
+            error: Box::new(error),
+        }
     }
 }
 
-impl MessageParseError {
-    pub(crate) fn new(message: &'static str, kind: ErrorKind, error: Box<PestError<Rule>>) -> Self {
-        // Pest names the rule it expected; spell out the one users will meet.
-        let mut error = error;
-        *error = error.as_ref().clone().renamed_rules(|rule| match rule {
-            Rule::escape_char => r#"an escape character: \, ', ", n, r, t or 0"#.to_string(),
-            rule => format!("{rule:?}"),
-        });
-        Self {
-            message,
-            kind,
-            error,
-        }
+/// Map grammar rules to user-facing names in Pest syntax errors.
+///
+/// This is a bit kludgy - this should probably be defined closer to where the
+/// rule is created (e.g. in `escaping.rs`), but that's for another day...
+fn describe_rule(rule: &Rule) -> String {
+    match rule {
+        Rule::escape_char => escape_chars_description(),
+        other => format!("{other:?}"),
     }
 }
 
@@ -135,7 +150,7 @@ pub(crate) trait ParsePair: Sized {
 
     fn parse_str(s: &str) -> Result<Self, MessageParseError> {
         let mut pairs = <ExpressionParser as PestParser<Rule>>::parse(Self::rule(), s)
-            .map_err(|e| MessageParseError::new(Self::message(), ErrorKind::Syntax, Box::new(e)))?;
+            .map_err(|e| MessageParseError::from_pest(Self::message(), ErrorKind::Syntax, e))?;
         assert_eq!(pairs.as_str(), s);
         let pair = pairs.next().unwrap();
         assert_eq!(pairs.next(), None);
@@ -382,9 +397,8 @@ pub(crate) mod test_support {
 
     impl<T: ScopedParsePair> ScopedParse for T {
         fn parse(extensions: &SimpleExtensions, input: &str) -> Result<Self, MessageParseError> {
-            let mut pairs = ExpressionParser::parse(Self::rule(), input).map_err(|e| {
-                MessageParseError::new(Self::message(), ErrorKind::Syntax, Box::new(e))
-            })?;
+            let mut pairs = ExpressionParser::parse(Self::rule(), input)
+                .map_err(|e| MessageParseError::from_pest(Self::message(), ErrorKind::Syntax, e))?;
             assert_eq!(pairs.as_str(), input);
             let pair = pairs.next().unwrap();
             assert_eq!(pairs.next(), None);
