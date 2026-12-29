@@ -92,3 +92,22 @@ fn escaped_opposite_quotes_normalize_on_format() {
     let plan = Parser::parse(input).expect("opposite quotes are accepted");
     assert_eq!(text_of(&plan), expected);
 }
+
+#[test]
+fn unescaped_newlines_in_quotes_are_parse_errors() {
+    let multiline_unclosed = "\
+=== Plan
+Root[result]
+  Read:Virtual[
+    - ('hello
+    - world')
+    - => a:string]
+";
+    assert!(Parser::parse(multiline_unclosed).is_err());
+
+    let raw_cr_in_string = "=== Plan\nRoot[result]\n  Project['a\rb']\n    Read[data => a:i64]\n";
+    assert!(Parser::parse(raw_cr_in_string).is_err());
+
+    let raw_cr_in_name = "=== Plan\nRoot[\"a\rb\"]\n  Read[data => a:i64]\n";
+    assert!(Parser::parse(raw_cr_in_name).is_err());
+}

@@ -15,11 +15,12 @@ null       = @{ "null" }
 // the same set. Compound-atomic (`$`) suppresses implicit whitespace while
 // keeping `escape_char` named in syntax errors.
 escape_char = { "\\" | "\'" | "\"" | "n" | "r" | "t" | "0" }
+unescaped_char = _{ !("\\" | "\n" | "\r") ~ ANY }
 
 // String literals are for literal values
-string_literal = ${ "\'" ~ (("\\" ~ escape_char) | (!("\'" | "\\") ~ ANY))* ~ "\'" }
+string_literal = ${ "\'" ~ (("\\" ~ escape_char) | (!"\'" ~ unescaped_char))* ~ "\'" }
 // Quoted names are for function names or other identifiers that need to be quoted
-quoted_name = ${ "\"" ~ (("\\" ~ escape_char) | (!("\"" | "\\") ~ ANY))* ~ "\"" }
+quoted_name = ${ "\"" ~ (("\\" ~ escape_char) | (!"\"" ~ unescaped_char))* ~ "\"" }
 
 // A name of a function or table can either be an unquoted identifier or a quoted string
 name = { identifier | quoted_name }
