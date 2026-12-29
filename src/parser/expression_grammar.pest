@@ -11,15 +11,15 @@ float      = @{ "-"? ~ ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT+ }
 boolean    = @{ "true" | "false" }
 null       = @{ "null" }
 
-// Strings and quoted names accept only the escapes below; `escaping::unescape`
-// decodes the same set. These two rules are not atomic so that `escape_char` is
-// named in errors. There is no implicit WHITESPACE, so they match the same way.
+// Strings and quoted names accept only the escapes below; `escaping` decodes
+// the same set. Compound-atomic (`$`) suppresses implicit whitespace while
+// keeping `escape_char` named in syntax errors.
 escape_char = { "\\" | "\'" | "\"" | "n" | "r" | "t" | "0" }
 
 // String literals are for literal values
-string_literal = { "\'" ~ (("\\" ~ escape_char) | (!("\'" | "\\") ~ ANY))* ~ "\'" }
+string_literal = ${ "\'" ~ (("\\" ~ escape_char) | (!("\'" | "\\") ~ ANY))* ~ "\'" }
 // Quoted names are for function names or other identifiers that need to be quoted
-quoted_name = { "\"" ~ (("\\" ~ escape_char) | (!("\"" | "\\") ~ ANY))* ~ "\"" }
+quoted_name = ${ "\"" ~ (("\\" ~ escape_char) | (!("\"" | "\\") ~ ANY))* ~ "\"" }
 
 // A name of a function or table can either be an unquoted identifier or a quoted string
 name = { identifier | quoted_name }

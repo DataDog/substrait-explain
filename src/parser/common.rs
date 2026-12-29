@@ -8,7 +8,7 @@ use pest_derive::Parser as PestDeriveParser;
 use substrait::proto::sort_field::SortDirection;
 use thiserror::Error;
 
-use crate::escaping::{escape_chars_description, unescape};
+use crate::escaping::{escape_chars_description, unquote_name, unquote_string};
 use crate::extensions::SimpleExtensions;
 use crate::extensions::simple::MissingReference;
 
@@ -109,28 +109,17 @@ pub(crate) fn unwrap_single_pair(pair: Pair<Rule>) -> Pair<Rule> {
     pair
 }
 
-/// The text between the quotes of a string literal or quoted name.
-///
-/// # Panics
-/// Panics if the rule is not `string_literal` or `quoted_name`.
-fn quoted_contents<'a>(pair: &Pair<'a, Rule>) -> &'a str {
-    let quote = match pair.as_rule() {
-        Rule::string_literal => '\'',
-        Rule::quoted_name => '"',
-        rule => panic!("expected a quoted string, got {rule:?}"),
-    };
-    pair.as_str()
-        .strip_prefix(quote)
-        .and_then(|s| s.strip_suffix(quote))
-        .expect("the grammar puts quotes around strings and quoted names")
-}
-
 /// Unescapes a quoted string literal or quoted name.
 ///
 /// # Panics
 /// Panics if the rule is not `string_literal` or `quoted_name`.
 pub(crate) fn unescape_string(pair: Pair<Rule>) -> String {
-    unescape(quoted_contents(&pair)).expect("the grammar only matches known escapes")
+    match pair.as_rule() {
+        Rule::string_literal => unquote_string(pair.as_str()),
+        Rule::quoted_name => unquote_name(pair.as_str()),
+        rule => panic!("expected a quoted string, got {rule:?}"),
+    }
+    .expect("the grammar only matches quoted tokens with known escapes")
 }
 
 // A trait for converting a pest::iterators::Pair<Rule> into a Rust type. This

@@ -83,3 +83,12 @@ fn unknown_escapes_are_parse_errors() {
         );
     }
 }
+
+#[test]
+fn escaped_opposite_quotes_normalize_on_format() {
+    let input =
+        "=== Plan\nRoot[\"it\\'s\"]\n  Project['say \\\"hi\\\"']\n    Read[data => a:i64]\n";
+    let expected = "=== Plan\nRoot[\"it's\"]\n  Project['say \"hi\"']\n    Read[data => a:i64]\n";
+    let plan = Parser::parse(input).expect("opposite quotes are accepted");
+    assert_eq!(text_of(&plan), expected);
+}
