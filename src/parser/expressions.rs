@@ -1453,6 +1453,11 @@ mod tests {
     use super::*;
     use crate::parser::ExpressionParser;
 
+    #[test]
+    fn unknown_escape_in_a_name_is_an_error() {
+        assert!(Name::parse_str(r#""a\.b""#).is_err());
+    }
+
     fn parse_exact(rule: Rule, input: &'_ str) -> Pair<'_, Rule> {
         let mut pairs = ExpressionParser::parse(rule, input).unwrap();
         assert_eq!(pairs.as_str(), input);

@@ -102,7 +102,7 @@ impl<'a> LineNode<'a> {
                         line_no,
                         line: line.to_string(),
                     },
-                    MessageParseError::new("planNode", ErrorKind::InvalidValue, Box::new(e)),
+                    MessageParseError::from_pest("planNode", ErrorKind::InvalidValue, e),
                 )
             })?;
 
@@ -126,16 +126,15 @@ impl<'a> LineNode<'a> {
 
     /// Parse the line as a top-level relation at depth 0 (either root_relation or regular relation)
     pub fn parse_root(line: &'a str, line_no: i64) -> Result<Self, ParseError> {
-        let mut pairs: Pairs<'a, Rule> = <ExpressionParser as PestParser<Rule>>::parse(
-            Rule::top_level_relation,
-            line,
-        )
-        .map_err(|e| {
-            ParseError::Plan(
-                ParseContext::new(line_no, line.to_string()),
-                MessageParseError::new("top_level_relation", ErrorKind::Syntax, Box::new(e)),
-            )
-        })?;
+        let mut pairs: Pairs<'a, Rule> =
+            <ExpressionParser as PestParser<Rule>>::parse(Rule::top_level_relation, line).map_err(
+                |e| {
+                    ParseError::Plan(
+                        ParseContext::new(line_no, line.to_string()),
+                        MessageParseError::from_pest("top_level_relation", ErrorKind::Syntax, e),
+                    )
+                },
+            )?;
 
         let outer = pairs.next().unwrap();
         assert!(pairs.next().is_none());

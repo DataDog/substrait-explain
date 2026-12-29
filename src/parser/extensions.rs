@@ -218,7 +218,7 @@ impl SimpleExtensionDeclaration {
     fn parse_from_kind(s: &str, kind: ExtensionKind) -> Result<Self, MessageParseError> {
         let mut pairs = <ExpressionParser as pest::Parser<Rule>>::parse(Rule::simple_extension, s)
             .map_err(|e| {
-                MessageParseError::new("SimpleExtensionDeclaration", ErrorKind::Syntax, Box::new(e))
+                MessageParseError::from_pest("SimpleExtensionDeclaration", ErrorKind::Syntax, e)
             })?;
         assert_eq!(pairs.as_str(), s);
         let pair = pairs.next().unwrap();

@@ -8,6 +8,7 @@ use pest_derive::Parser as PestDeriveParser;
 use substrait::proto::sort_field::SortDirection;
 use thiserror::Error;
 
+use crate::escaping::{escape_chars_description, unquote_name, unquote_string};
 use crate::extensions::SimpleExtensions;
 use crate::extensions::simple::MissingReference;
 
@@ -34,6 +35,18 @@ pub(crate) enum ErrorKind {
 }
 
 impl MessageParseError {
+    pub(crate) fn from_pest(
+        message: &'static str,
+        kind: ErrorKind,
+        error: PestError<Rule>,
+    ) -> Self {
+        Self {
+            message,
+            kind,
+            error: Box::new(error.renamed_rules(describe_rule)),
+        }
+    }
+
     pub(crate) fn invalid(message: &'static str, span: Span, description: impl ToString) -> Self {
         let error = PestError::new_from_span(
             ErrorVariant::CustomError {
@@ -41,7 +54,11 @@ impl MessageParseError {
             },
             span,
         );
-        Self::new(message, ErrorKind::InvalidValue, Box::new(error))
+        Self {
+            message,
+            kind: ErrorKind::InvalidValue,
+            error: Box::new(error),
+        }
     }
 
     pub(crate) fn lookup(
@@ -56,17 +73,22 @@ impl MessageParseError {
             },
             span,
         );
-        Self::new(message, ErrorKind::Lookup(missing), Box::new(error))
+        Self {
+            message,
+            kind: ErrorKind::Lookup(missing),
+            error: Box::new(error),
+        }
     }
 }
 
-impl MessageParseError {
-    pub(crate) fn new(message: &'static str, kind: ErrorKind, error: Box<PestError<Rule>>) -> Self {
-        Self {
-            message,
-            kind,
-            error,
-        }
+/// Map grammar rules to user-facing names in Pest syntax errors.
+///
+/// This is a bit kludgy - this should probably be defined closer to where the
+/// rule is created (e.g. in `escaping.rs`), but that's for another day...
+fn describe_rule(rule: &Rule) -> String {
+    match rule {
+        Rule::escape_char => escape_chars_description(),
+        other => format!("{other:?}"),
     }
 }
 
@@ -87,69 +109,17 @@ pub(crate) fn unwrap_single_pair(pair: Pair<Rule>) -> Pair<Rule> {
     pair
 }
 
-/// Unescapes a quoted string literal, handling escape sequences.
-///
-/// # Arguments
-/// * `pair` - The pest pair containing the string to unescape (must be Rule::string_literal or Rule::quoted_name).
-///
-/// # Returns
-/// * `String` with the unescaped contents.
+/// Unescapes a quoted string literal or quoted name.
 ///
 /// # Panics
-/// Panics if the rule is not `string_literal` or `quoted_name` (this should never happen
-/// if the pest grammar is working correctly).
-///
+/// Panics if the rule is not `string_literal` or `quoted_name`.
 pub(crate) fn unescape_string(pair: Pair<Rule>) -> String {
-    let s = pair.as_str();
-
-    // Determine opener/closer based on rule type
-    let (opener, closer) = match pair.as_rule() {
-        Rule::string_literal => ('\'', '\''),
-        Rule::quoted_name => ('"', '"'),
-        _ => panic!(
-            "unescape_string called with unexpected rule: {:?}",
-            pair.as_rule()
-        ),
-    };
-
-    let mut result = String::new();
-    let mut chars = s.chars();
-    let first = chars.next().expect("Empty string literal");
-
-    assert_eq!(
-        first, opener,
-        "Expected opening quote '{opener}', got '{first}'"
-    );
-
-    // Skip the opening quote
-    while let Some(c) = chars.next() {
-        match c {
-            c if c == closer => {
-                // Skip the closing quote, and assert that there are no more characters.
-                assert_eq!(
-                    chars.next(),
-                    None,
-                    "Unexpected characters after closing quote"
-                );
-                break;
-            }
-            '\\' => {
-                let next = chars
-                    .next()
-                    .expect("Incomplete escape sequence at end of string");
-                match next {
-                    'n' => result.push('\n'),
-                    't' => result.push('\t'),
-                    'r' => result.push('\r'),
-                    // For all other characters (especially `"`, `'`, and `\`), we just
-                    // push the character.
-                    _ => result.push(next),
-                }
-            }
-            _ => result.push(c),
-        }
+    match pair.as_rule() {
+        Rule::string_literal => unquote_string(pair.as_str()),
+        Rule::quoted_name => unquote_name(pair.as_str()),
+        rule => panic!("expected a quoted string, got {rule:?}"),
     }
-    result
+    .expect("the grammar only matches quoted tokens with known escapes")
 }
 
 // A trait for converting a pest::iterators::Pair<Rule> into a Rust type. This
@@ -169,7 +139,7 @@ pub(crate) trait ParsePair: Sized {
 
     fn parse_str(s: &str) -> Result<Self, MessageParseError> {
         let mut pairs = <ExpressionParser as PestParser<Rule>>::parse(Self::rule(), s)
-            .map_err(|e| MessageParseError::new(Self::message(), ErrorKind::Syntax, Box::new(e)))?;
+            .map_err(|e| MessageParseError::from_pest(Self::message(), ErrorKind::Syntax, e))?;
         assert_eq!(pairs.as_str(), s);
         let pair = pairs.next().unwrap();
         assert_eq!(pairs.next(), None);
@@ -416,9 +386,8 @@ pub(crate) mod test_support {
 
     impl<T: ScopedParsePair> ScopedParse for T {
         fn parse(extensions: &SimpleExtensions, input: &str) -> Result<Self, MessageParseError> {
-            let mut pairs = ExpressionParser::parse(Self::rule(), input).map_err(|e| {
-                MessageParseError::new(Self::message(), ErrorKind::Syntax, Box::new(e))
-            })?;
+            let mut pairs = ExpressionParser::parse(Self::rule(), input)
+                .map_err(|e| MessageParseError::from_pest(Self::message(), ErrorKind::Syntax, e))?;
             assert_eq!(pairs.as_str(), input);
             let pair = pairs.next().unwrap();
             assert_eq!(pairs.next(), None);
