@@ -2,7 +2,7 @@
 name: Bug Report
 about: Report a bug in substrait-explain
 title: "[BUG] "
-labels: ["type/bug"]
+labels: ["bug"]
 assignees: ""
 ---
 

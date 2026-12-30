@@ -138,7 +138,7 @@ advanced extension addenda. For the full current syntax contract, see
 [`GRAMMAR.md`](GRAMMAR.md).
 
 Support for additional standard relations (e.g., Set, Window, etc.) is planned for future releases.
-If you need a specific relation, please open an issue or contribute!
+If you need a specific relation, please open an issue!
 
 ## Quick Start
 

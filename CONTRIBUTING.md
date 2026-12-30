@@ -1,30 +1,37 @@
 # Contributing to Substrait-Explain
 
-Welcome! We are glad you are interested in contributing to Substrait-Explain. This guide will help you understand the requirements and guidelines to improve your contributor experience.
+Welcome! We are glad you are interested in contributing to Substrait-Explain. This guide explains the contribution workflow, review expectations, and development conventions for the repository.
+
+## Contribution & Review Process
+
+### Changes that leave syntax unchanged
+
+Bug fixes that match what [`GRAMMAR.md`](GRAMMAR.md) already documents, refactors, tests, documentation updates, and non-syntax API or CLI changes can go straight to a Pull Request for maintainer review. For larger non-syntax features or non-trivial bug fixes, opening an issue first is recommended to align on scope and approach before coding.
+
+### Changes to text-format syntax
+
+A syntax change is anything that changes the text format documented in [`GRAMMAR.md`](GRAMMAR.md)—or defines behavior `GRAMMAR.md` does not yet cover—including what text the parser accepts, what that text means, or the canonical text the formatter writes (for example, new or changed relations, expressions, literals, types, escaping rules, or header/extension syntax). Making the implementation match what `GRAMMAR.md` already documents is a bug fix, not a syntax change.
+
+Syntax changes must be discussed and agreed on in a GitHub Issue before a PR implementing them can be accepted:
+
+1. **File the issue.** Anyone can open a **Feature Request** (or **Bug Report**) describing the missing Substrait feature or bug, linking the upstream Substrait spec or `.proto` definition and a reproducible example where applicable.
+2. **Propose and agree on the syntax in the issue.** Before implementing a syntax change, propose the PEG syntax with text-format examples in the issue (in the issue description or a comment on an existing issue). For detailed grammar edits where inline diff review is helpful, you can also open a `GRAMMAR.md`-only draft PR linked to the issue and build the implementation on that branch once syntax is agreed. Maintainers will discuss and confirm the agreed syntax in a comment.
+3. **Open a PR implementing the agreed syntax.** Link the issue and keep `GRAMMAR.md`, `src/parser/expression_grammar.pest`, the parser, the textifier, and round-trip tests in sync as applicable. Once syntax is agreed on in the issue, the implementation PR goes through normal maintainer review. If a PR introduces syntax changes that haven't been discussed yet, we'll pause PR review (or mark it as a draft) while we settle the syntax in an issue.
 
 ## Contributing to Code
 
 ### New Features
 
-If you want to contribute a new feature, we recommend opening an issue first to discuss your proposal. This helps ensure that:
-
-- The feature aligns with the project's goals
-- You don't duplicate work that's already in progress
-- We can provide guidance on the best approach
-
-Open a new issue with a clear title describing your feature request. In the description, explain:
-
-- Why this feature is needed
-- How it would be useful
-- Your proposed implementation approach
-
-The maintainers will review your proposal and provide feedback. Once approved, you can proceed with implementation.
+- **Features that add or change text-format syntax:** Start with a **Feature Request** issue and settle the syntax there first (see [Changes to text-format syntax](#changes-to-text-format-syntax)).
+- **Non-syntax features (API, CLI, tooling):** We recommend opening a **Feature Request** issue first when scope or design needs discussion, so maintainers can help align the approach and avoid duplicate work.
 
 ### Bug Fixes
 
-If you have identified an issue that is already labeled as `type/bug` that hasn't been assigned to anyone, feel free to claim it and ask a maintainer to add you as assignee.
+If you see an open issue labeled `bug` without an active owner, feel free to comment on the issue to let maintainers know you plan to work on it.
 
-For non-trivial bug fixes, please open an issue first to discuss the problem and potential solutions with the maintainers.
+- Fixes that make the code match what `GRAMMAR.md` already documents can go directly to a PR.
+- If fixing a bug requires changing text-format syntax (such as escaping or literal syntax), settle the syntax with maintainers in the bug's issue (open one if none exists) first.
+- For other non-trivial bug fixes, we recommend discussing the approach in an issue first.
 
 ### Setting up your development environment
 
@@ -247,7 +254,7 @@ assert_eq!(result.len(), 3);
 - Ensure all CI checks pass
   - You may wish to leave it in 'Draft' form until you validate this
 - Provide a clear description of what the PR does
-- Link to any related issues
+- Link to any related issues (required when implementing text-format syntax changes agreed on in an issue)
 
 ### Releases
 
@@ -267,9 +274,8 @@ Feature Requests should:
   - If the feature is support for a particular Substrait feature, describe the Substrait feature in terms of Substrait itself (<https://substrait.io/>), not in terms of language-specific libraries.
 - Give a reproducible example wherever possible / reasonable. This should include both the input and commands to reproduce, and the output / errors it produced.
   - For example, a Substrait feature would ideally include a JSON form of a plan with the feature in it, and show the output when running substrait-explain (e.g. the output of `substrait-explain convert ...`).
-- (Optional) Possible solutions, with a recommendation.
-  - If desired, suggest what some possible options are, and what your preference might be and why.
-  - In particular, focus on the user-level API / syntax changes.
+- (Optional) Possible solutions or proposed syntax, with a recommendation.
+  - When proposing a syntax change to implement, share concrete plan examples and trade-offs so maintainers can discuss and confirm the syntax in a comment before a PR is opened.
 
 Example issue: <https://github.com/DataDog/substrait-explain/issues/160>
 
