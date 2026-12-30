@@ -17,6 +17,17 @@ Root[result]
 }
 
 #[test]
+fn test_whole_float_literal_roundtrip() {
+    let plan = r#"
+=== Plan
+Root[result]
+  Project[1.0, -0.0, 100000000000000000000.0, 1.0:fp32, 1.0:fp64?, -0.0:fp32]
+    Read[data => a:i64]
+"#;
+    roundtrip_plan(plan);
+}
+
+#[test]
 fn test_boolean_literal_roundtrip() {
     let plan = r#"
 === Plan

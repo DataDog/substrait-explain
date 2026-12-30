@@ -10,6 +10,7 @@ use std::fmt;
 use crate::FormatError;
 use crate::escaping::quoted_string;
 use crate::extensions::{Expr, ExtensionArgs, ExtensionColumn, ExtensionValue, TupleValue};
+use crate::textify::expressions::write_float;
 use crate::textify::foundation::{Scope, Textify};
 use crate::textify::types::Name;
 
@@ -39,7 +40,7 @@ impl Textify for ExtensionValue {
         match self {
             ExtensionValue::String(s) => write!(w, "{}", quoted_string(s)),
             ExtensionValue::Integer(i) => write!(w, "{i}"),
-            ExtensionValue::Float(f) => write!(w, "{f}"),
+            ExtensionValue::Float(f) => write_float(*f, "f64", ctx, w),
             ExtensionValue::Boolean(b) => write!(w, "{b}"),
             ExtensionValue::Null => write!(w, "null"),
             ExtensionValue::Error(error) => {

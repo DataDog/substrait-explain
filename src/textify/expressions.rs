@@ -48,6 +48,42 @@ pub fn textify_binary<S: Scope, W: fmt::Write>(items: &[u8], ctx: &S, w: &mut W)
     Ok(())
 }
 
+/// Write a floating-point value using the `float` syntax, which requires a
+/// decimal point (`1.0`, not `1`). Without it, the value would be parsed as an
+/// integer.
+///
+/// The syntax has no form for NaN and infinity. For these, writes an error
+/// token via `ctx.failure()`.
+pub(crate) fn write_float<F, S, W>(
+    value: F,
+    variant: &'static str,
+    ctx: &S,
+    w: &mut W,
+) -> fmt::Result
+where
+    F: fmt::Display + Copy + Into<f64>,
+    S: Scope,
+    W: fmt::Write,
+{
+    let as_f64: f64 = value.into();
+    if !as_f64.is_finite() {
+        return write!(
+            w,
+            "{}",
+            ctx.failure(PlanError::unimplemented(
+                "Float",
+                Some(variant),
+                format!("the text format cannot represent the {variant} value {value}"),
+            ))
+        );
+    }
+
+    // `Display` never uses an exponent, and has a fraction only if it is needed.
+    let text = value.to_string();
+    let fraction = if text.contains('.') { "" } else { ".0" };
+    write!(w, "{text}{fraction}")
+}
+
 /// Write an error token for a literal type that hasn't been implemented yet.
 fn unimplemented_literal<S: Scope, W: fmt::Write>(
     variant: &'static str,
@@ -334,8 +370,8 @@ fn write_literal_value<S: Scope, W: fmt::Write>(
         LiteralType::Boolean(b) => write!(w, "{b}"),
         LiteralType::I8(i) | LiteralType::I16(i) | LiteralType::I32(i) => write!(w, "{i}"),
         LiteralType::I64(i) => write!(w, "{i}"),
-        LiteralType::Fp32(f) => write!(w, "{f}"),
-        LiteralType::Fp64(f) => write!(w, "{f}"),
+        LiteralType::Fp32(f) => write_float(*f, "Fp32", ctx, w),
+        LiteralType::Fp64(f) => write_float(*f, "Fp64", ctx, w),
         LiteralType::String(s) => write!(w, "{}", quoted_string(s)),
         LiteralType::Binary(items) => textify_binary(items, ctx, w),
         LiteralType::Date(days) => {
@@ -1538,6 +1574,42 @@ mod tests {
             ctx.textify_no_errors(&nullable_literal(expr::literal::LiteralType::Fp64(3.19))),
             "3.19:fp64?"
         );
+    }
+
+    #[test]
+    fn test_whole_float_literal_textify() {
+        let ctx = TestContext::new();
+        let fp64 = |f| expr::Literal {
+            literal_type: Some(LiteralType::Fp64(f)),
+            nullable: false,
+            type_variation_reference: 0,
+        };
+        assert_eq!(ctx.textify_no_errors(&fp64(1.0)), "1.0");
+        assert_eq!(ctx.textify_no_errors(&fp64(0.0)), "0.0");
+        assert_eq!(ctx.textify_no_errors(&fp64(-0.0)), "-0.0");
+        assert_eq!(
+            ctx.textify_no_errors(&fp64(1e20)),
+            "100000000000000000000.0"
+        );
+        assert_eq!(ctx.textify_no_errors(&fp64(1e-7)), "0.0000001");
+        assert_eq!(
+            ctx.textify_no_errors(&nullable_literal(LiteralType::Fp32(-3.0))),
+            "-3.0:fp32?"
+        );
+    }
+
+    #[test]
+    fn test_non_finite_float_literal_is_an_error() {
+        let ctx = TestContext::new();
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let (text, errors) = ctx.textify(&expr::Literal {
+                literal_type: Some(LiteralType::Fp64(value)),
+                nullable: false,
+                type_variation_reference: 0,
+            });
+            assert_eq!(text, "!{Float}");
+            assert_eq!(errors.0.len(), 1, "{errors:?}");
+        }
     }
 
     #[test]

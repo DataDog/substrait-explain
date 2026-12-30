@@ -290,6 +290,25 @@ Root[result]
 }
 
 #[test]
+fn test_extension_whole_float_roundtrip() {
+    let mut registry = ExtensionRegistry::new();
+    registry.register_relation::<LiteralConfig>().unwrap();
+
+    let plan_text = r#"
+=== Plan
+Root[result]
+  ExtensionLeaf:LiteralTest[path='data/source', big=1, ratio=3.0, enabled=false => value:string]
+"#;
+
+    let parser = Parser::new().with_extension_registry(registry.clone());
+    let plan = parser.parse_plan(plan_text).expect("Failed to parse plan");
+
+    let (formatted, errors) = format_with_registry(&plan, &Default::default(), &registry);
+    assert!(errors.is_empty(), "Unexpected errors: {errors:?}");
+    assert_eq!(formatted.trim(), plan_text.trim());
+}
+
+#[test]
 fn test_extension_unknown_arguments() {
     let mut registry = ExtensionRegistry::new();
     registry.register_relation::<UserTableConfig>().unwrap();
