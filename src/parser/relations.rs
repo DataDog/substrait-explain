@@ -971,6 +971,7 @@ impl ScopedParsePair for CountMode {
         } else {
             arg_inner.pop(Rule::expression)
         };
+        arg_inner.done();
         match value_pair.as_rule() {
             Rule::integer => {
                 let value = value_pair.as_str().parse::<i64>().map_err(|e| {
@@ -1030,6 +1031,7 @@ impl ScopedParsePair for OffsetMode {
         } else {
             arg_inner.pop(Rule::expression)
         };
+        arg_inner.done();
         match value_pair.as_rule() {
             Rule::integer => {
                 let value = value_pair.as_str().parse::<i64>().map_err(|e| {
@@ -1087,9 +1089,6 @@ impl RelationParsePair for FetchRel {
         let input = expect_one_child(Self::message(), &pair, input_children)?;
         let mut iter = RuleIter::from(pair.into_inner());
 
-        // Extract all pairs before any validation: RuleIter's Drop panics on
-        // incomplete consumption, so we must exhaust the iterator before any
-        // early return. Validation runs after iter.done() below.
         let (limit_pair, offset_pair) = match iter.try_pop(Rule::fetch_named_arg_list) {
             None => {
                 iter.pop(Rule::empty);

@@ -986,6 +986,62 @@ Root[result]
     );
 }
 
+/// An error in one part of a rule is reported as a parse error that points at
+/// it, also when later parts of the rule have not been read yet.
+#[test]
+fn test_error_before_the_end_of_a_rule_is_reported() {
+    let read = "    Read[t => a:i64, b:i64]";
+    for (name, relation, expected) in [
+        (
+            "filter condition",
+            format!("  Filter[missing($0):boolean => $0]\n{read}"),
+            "Missing name for Function: missing",
+        ),
+        (
+            "join condition",
+            format!("  Join[&Inner, missing($0):boolean => $0]\n{read}\n{read}"),
+            "Missing name for Function: missing",
+        ),
+        (
+            "post-join filter",
+            format!("  Join[&Inner, $0, post_filter=missing($0):boolean => $0]\n{read}\n{read}"),
+            "Missing name for Function: missing",
+        ),
+        (
+            "duplicate fetch argument",
+            format!("  Fetch[limit=1, limit=2 => $0]\n{read}"),
+            "Duplicate argument: limit",
+        ),
+        (
+            "virtual read filter",
+            "  Read:Virtual[(1), filter=missing(1):boolean => a:i64]".to_owned(),
+            "Missing name for Function: missing",
+        ),
+        (
+            "if_then clause",
+            format!("  Project[if_then(missing($0):boolean -> 1, _ -> 2)]\n{read}"),
+            "Missing name for Function: missing",
+        ),
+        (
+            "output column type",
+            "  Read[t +> a:list<missing_type>, b:i64 |> $1, $0]".to_owned(),
+            "Missing name for Type: missing_type",
+        ),
+        (
+            "type parameter",
+            "  Read[t => a:custom<missing_type, i32>]".to_owned(),
+            "Missing name for Type: missing_type",
+        ),
+    ] {
+        let plan = format!(
+            "=== Extensions\nURNs:\n  @  1: extension:test\nTypes:\n  # 10 @  1: custom\n\n\
+             === Plan\nRoot[a]\n{relation}\n"
+        );
+        let error = Parser::parse(&plan).expect_err(name).to_string();
+        assert!(error.contains(expected), "{name}: {error}");
+    }
+}
+
 // === Emit / output-field-count propagation tests ===
 //
 // These exercise the pipeline: child's output_field_count → parent's
